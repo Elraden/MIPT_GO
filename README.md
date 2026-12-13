@@ -141,6 +141,48 @@ Redis используется для кеширования результат�
 
 `{"error":"budget exceeded"}`
 
+### Пакетный импорт транзакций
+
+`POST /api/transactions/bulk?workers=4`
+
+Тело запроса — JSON-массив транзакций в том же формате, что и для одиночного POST. Параметр `workers` задаёт число воркеров от 1 до 64. По умолчанию их 4.
+
+#### Пример запроса
+
+```bash
+curl -X POST "http://localhost:8080/api/transactions/bulk?workers=4" \
+  -H "Content-Type: application/json" \
+  -d '[
+    {"amount":450,"category":"Food","description":"Lunch","date":"2026-11-02"},
+    {"amount":0,"category":"Food","date":"2026-11-02"},
+    {"amount":80,"category":"Transport","date":"2026-11-02"}
+  ]'
+```
+
+#### Пример ответа при достаточном бюджете
+
+```json
+{
+  "accepted": 2,
+  "rejected": 1,
+  "errors": [
+    {"index": 1, "error": "amount must be > 0"}
+  ]
+}
+```
+
+Сервер возвращает `200 OK` и сводку даже при частичном отказе. `accepted` — число сохранённых транзакций, `rejected` — число отклонённых. Ошибки отсортированы по индексу в исходном массиве, начиная с нуля. При параллельной обработке порядок сохранения не гарантирован.
+
+Для последовательной обработки можно передать `workers=1`.
+
+```bash
+curl -X POST "http://localhost:8080/api/transactions/bulk?workers=1" \
+  -H "Content-Type: application/json" \
+  -d '[{"amount":100,"category":"Food","date":"2026-11-03"}]'
+```
+
+Некорректный JSON, тело запроса другого формата или неверное значение `workers` дают `400 Bad Request`. При отмене или таймауте Gateway возвращает `504 Gateway Timeout` с телом `{"error":"request timeout"}`. Уже сохранённые транзакции остаются в базе, поэтому повторная отправка всего массива может создать дубликаты.
+
 ## Budgets
 
 ### Получить список бюджетов:
@@ -267,6 +309,6 @@ Ledger получает список категорий и для каждой �
 
 #### Ledger (domain): 100%
 
-#### Ledger (service): 93.5%
+#### Ledger (service): 94.9%
 
-#### Gateway API: 95.8%
+#### Gateway API: 95.6%
