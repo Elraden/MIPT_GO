@@ -9,12 +9,11 @@
 
 `http://localhost:8080`
 
-При запуске Gateway подключается к PostgreSQL и Redis.
+При запуске Gateway вызывает `ledger.NewService(ctx)`. Фабрика Ledger подключается к PostgreSQL и Redis, создаёт репозитории и собирает сервис.
 
-При успешном подключении:
+Gateway передаёт сервис в `api.NewHandler(svc)`. Вызов `defer cleanup()` закрывает соединения при выходе из `main`.
 
-`Connected to PostgreSQL`  
-`Connected to Redis`
+При успешном запуске в логах появляются `Ledger service initialized successfully` и `Gateway started on port 8080`.
 
 ## Ledger
 
@@ -28,7 +27,15 @@ Ledger отвечает за:
 - формирование отчётов;
 - кеширование отчётов в Redis.
 
-Gateway использует пакет Ledger для работы с данными.
+### Структура Ledger
+
+- `internal/domain` — сущности, их валидация и интерфейсы репозиториев.
+- `internal/repository/pg` — работа с PostgreSQL.
+- `internal/service` — бизнес-логика и проверка лимитов через интерфейсы репозиториев.
+- `internal/cache/rediscache` — кеширование отчётов в Redis.
+- `factory.go` — создание сервиса и подключение зависимостей.
+
+HTTP-обработчики Gateway работают с Ledger через интерфейс `ledger.Service`.
 
 ## PostgreSQL
 
@@ -223,7 +230,8 @@ Redis используется для кеширования результат�
 #### Покрытие Ledger:
 
 `cd ledger`  
-`go test . -coverprofile=cover-ledger.out`  
+`go test ./... -coverprofile=cover-ledger.out`
+
 `go tool cover -func=cover-ledger.out`
 
 #### Покрытие Gateway API:
@@ -234,6 +242,8 @@ Redis используется для кеширования результат�
 
 ### Текущее покрытие:
 
-#### Ledger: 63.3%
+#### Ledger (domain): 100%
 
-#### Gateway API: 78.3%
+#### Ledger (service): 96.1%
+
+#### Gateway API: 96.3%
