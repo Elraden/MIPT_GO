@@ -30,7 +30,8 @@ type CategoryWriter interface {
 }
 
 type ReportRepository interface {
-	GetSummary(ctx context.Context, from time.Time, to time.Time) ([]ReportSummaryItem, error)
+	ListCategories(ctx context.Context, from, to time.Time) ([]string, error)
+	SumByCategory(ctx context.Context, category string, from, to time.Time) (float64, error)
 }
 
 type ReportCache interface {

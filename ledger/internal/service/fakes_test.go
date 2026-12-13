@@ -117,17 +117,38 @@ type fakeReportRepository struct {
 	items []domain.ReportSummaryItem
 	err   error
 	calls int
+	sum   func(context.Context, string, time.Time, time.Time) (float64, error)
 }
 
 var _ domain.ReportRepository = (*fakeReportRepository)(nil)
 
-func (r *fakeReportRepository) GetSummary(
+func (r *fakeReportRepository) ListCategories(
 	ctx context.Context,
 	from time.Time,
 	to time.Time,
-) ([]domain.ReportSummaryItem, error) {
+) ([]string, error) {
 	r.calls++
-	return r.items, r.err
+	categories := make([]string, len(r.items))
+	for i, item := range r.items {
+		categories[i] = item.Category
+	}
+	return categories, r.err
+}
+
+func (r *fakeReportRepository) SumByCategory(
+	ctx context.Context,
+	category string,
+	from, to time.Time,
+) (float64, error) {
+	if r.sum != nil {
+		return r.sum(ctx, category, from, to)
+	}
+	for _, item := range r.items {
+		if item.Category == category {
+			return item.Total, nil
+		}
+	}
+	return 0, nil
 }
 
 type fakeReportCache struct {

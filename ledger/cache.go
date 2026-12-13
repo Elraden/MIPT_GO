@@ -25,9 +25,10 @@ func openRedis(ctx context.Context) (*redis.Client, error) {
 	}
 
 	client := redis.NewClient(&redis.Options{
-		Addr:     addr,
-		Password: password,
-		DB:       dbNumber,
+		ContextTimeoutEnabled: true,
+		Addr:                  addr,
+		Password:              password,
+		DB:                    dbNumber,
 	})
 
 	if err := client.Ping(ctx).Err(); err != nil {
