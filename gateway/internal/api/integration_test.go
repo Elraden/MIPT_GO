@@ -16,16 +16,17 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 func testClient(t *testing.T) pb.LedgerServiceClient {
 	t.Helper()
 	addr := os.Getenv("LEDGER_TEST_ADDR")
-	if addr == "" {
-		t.Skip("set LEDGER_TEST_ADDR to use a running test Ledger")
+	if addr == "" || os.Getenv("LEDGER_TEST_TOKEN") == "" {
+		t.Skip("set LEDGER_TEST_ADDR and LEDGER_TEST_TOKEN to use a running test Ledger")
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,6 +37,7 @@ func testClient(t *testing.T) pb.LedgerServiceClient {
 func TestBulkIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+os.Getenv("LEDGER_TEST_TOKEN"))
 	svc := testClient(t)
 	category := "bulk-" + rand.Text()
 	if _, err := svc.SetBudget(ctx, &pb.CreateBudgetRequest{Category: category, Limit: 0.30}); err != nil {
@@ -79,6 +81,7 @@ func TestBulkIntegration(t *testing.T) {
 func TestBudgetIntegration(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+os.Getenv("LEDGER_TEST_TOKEN"))
 
 	var handlers [2]*Handler
 	for i := range handlers {

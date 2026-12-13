@@ -51,9 +51,7 @@ func (h *Handler) TransactionHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPost:
 		var req CreateTransactionRequest
-		decoder := json.NewDecoder(r.Body)
-		err := decoder.Decode(&req)
-		if err != nil {
+		if !decodeBody(r, &req) {
 			writeJSONError(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
@@ -99,9 +97,7 @@ func (h *Handler) BudgetsHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodPost:
 		var req CreateBudgetRequest
-		decoder := json.NewDecoder(r.Body)
-		err := decoder.Decode(&req)
-		if err != nil {
+		if !decodeBody(r, &req) {
 			writeJSONError(w, http.StatusBadRequest, "invalid request body")
 			return
 		}
@@ -152,7 +148,9 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeTimeout(w)
 	case codes.InvalidArgument:
 		writeJSONError(w, http.StatusBadRequest, st.Message())
-	case codes.FailedPrecondition, codes.Aborted:
+	case codes.Unauthenticated:
+		writeJSONError(w, http.StatusUnauthorized, st.Message())
+	case codes.AlreadyExists, codes.FailedPrecondition, codes.Aborted:
 		writeJSONError(w, http.StatusConflict, st.Message())
 	default:
 		writeJSONError(w, http.StatusInternalServerError, "internal server error")
@@ -212,8 +210,9 @@ func (h *Handler) ReportSummaryHandler(
 		return
 	}
 
+	details := r.URL.Query().Get("details") == "true"
 	report, err := h.client.GetReportSummary(r.Context(), &pb.ReportSummaryRequest{
-		From: fromString, To: toString,
+		From: fromString, To: toString, Details: details,
 	})
 
 	if err != nil {
@@ -228,6 +227,14 @@ func (h *Handler) ReportSummaryHandler(
 
 	w.WriteHeader(http.StatusOK)
 
+	if details {
+		rows := make([]CategorySummary, 0, len(report.Categories))
+		for _, c := range report.Categories {
+			rows = append(rows, CategorySummary{Category: c.Category, Total: c.Total, Budget: c.Budget, Percent: c.Percent})
+		}
+		json.NewEncoder(w).Encode(map[string]any{"total": report.Total, "categories": rows})
+		return
+	}
 	result := make([]ReportSummaryItem, 0, len(report.Totals))
 	for _, category := range slices.Sorted(maps.Keys(report.Totals)) {
 		result = append(result, ReportSummaryItem{Category: category, Total: report.Totals[category]})

@@ -78,3 +78,10 @@ type ImportError struct {
 	Index int    `json:"index"`
 	Error string `json:"error"`
 }
+
+type CategorySummary struct {
+	Category string   `json:"category"`
+	Total    float64  `json:"total"`
+	Budget   *float64 `json:"budget"`
+	Percent  *float64 `json:"percent"`
+}

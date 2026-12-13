@@ -56,6 +56,10 @@ func (h *Handler) BulkTransactionsHandler(w http.ResponseWriter, r *http.Request
 		writeServiceError(w, err)
 		return
 	}
+	writeImportSummary(w, resp)
+}
+
+func writeImportSummary(w http.ResponseWriter, resp *pb.ImportSummary) {
 	summary := ImportSummary{
 		Accepted: resp.Accepted, Rejected: resp.Rejected,
 		Errors: make([]ImportError, len(resp.Errors)),

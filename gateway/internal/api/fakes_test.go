@@ -10,6 +10,7 @@ import (
 )
 
 type fakeService struct {
+	pb.LedgerServiceClient
 	budgets         []*pb.Budget
 	transactions    []*pb.Transaction
 	report          map[string]float64
