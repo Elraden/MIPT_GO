@@ -2,6 +2,7 @@ package domain
 
 import (
 	"math"
+	"strings"
 	"time"
 )
 
@@ -14,6 +15,9 @@ type Transaction struct {
 }
 
 func (tx Transaction) Validate() error {
+	if math.IsNaN(tx.Amount) || math.IsInf(tx.Amount, 0) || tx.Amount >= 1e12 {
+		return validationError("amount out of range")
+	}
 	if tx.Amount <= 0 {
 		return validationError("amount must be > 0")
 	}
@@ -21,7 +25,7 @@ func (tx Transaction) Validate() error {
 		return validationError("amount must have at most 2 decimal places")
 	}
 
-	if tx.Category == "" {
+	if strings.TrimSpace(tx.Category) == "" {
 		return validationError("category cannot be empty")
 	}
 

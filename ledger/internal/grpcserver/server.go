@@ -28,7 +28,7 @@ func rpcError(err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return status.FromContextError(err).Err()
-	case errors.Is(err, domain.ErrInvalidInput):
+	case errors.Is(err, domain.ErrInvalidInput), errors.Is(err, service.ErrCSV):
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, domain.ErrBudgetExceeded):
 		return status.Error(codes.FailedPrecondition, err.Error())
@@ -123,7 +123,19 @@ func (s *Server) GetReportSummary(ctx context.Context, req *pb.ReportSummaryRequ
 	for _, item := range items {
 		totals[item.Category] = item.Total
 	}
-	return &pb.ReportSummaryResponse{Totals: totals}, nil
+	resp := &pb.ReportSummaryResponse{Totals: totals}
+	if req.Details {
+		budgets, err := s.svc.ListBudgets(ctx)
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		total, categories := service.Summarize(items, budgets)
+		resp.Total = total
+		for _, row := range categories {
+			resp.Categories = append(resp.Categories, &pb.CategorySummary{Category: row.Category, Total: row.Total, Budget: row.Budget, Percent: row.Percent})
+		}
+	}
+	return resp, nil
 }
 
 func (s *Server) ImportTransactions(ctx context.Context, req *pb.ImportTransactionsRequest) (*pb.ImportSummary, error) {
@@ -138,7 +150,31 @@ func (s *Server) ImportTransactions(ctx context.Context, req *pb.ImportTransacti
 		}
 		items[i].Transaction, items[i].Err = transaction(item.Transaction)
 	}
-	summary, err := s.svc.ImportTransactions(ctx, items, int(req.Workers))
+	return s.importItems(ctx, items, int(req.Workers))
+}
+
+func (s *Server) ImportCSV(ctx context.Context, req *pb.CSVFile) (*pb.ImportSummary, error) {
+	items, err := service.ReadCSV(ctx, req.Data)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return s.importItems(ctx, items, 4)
+}
+
+func (s *Server) ExportCSV(ctx context.Context, _ *emptypb.Empty) (*pb.CSVFile, error) {
+	tx, err := s.svc.ListTransactions(ctx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	data, err := service.WriteCSV(ctx, tx)
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return &pb.CSVFile{Data: data}, nil
+}
+
+func (s *Server) importItems(ctx context.Context, items []service.ImportItem, workers int) (*pb.ImportSummary, error) {
+	summary, err := s.svc.ImportTransactions(ctx, items, workers)
 	if err != nil {
 		return nil, rpcError(err)
 	}

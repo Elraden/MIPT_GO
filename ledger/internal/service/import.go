@@ -110,6 +110,9 @@ func (s *LedgerService) importWorker(
 		if err == nil {
 			_, err = s.AddTransaction(ctx, job.item.Transaction)
 		}
+		if err != nil && job.item.Err == nil && ctx.Err() == nil && !errors.Is(err, domain.ErrInvalidInput) && !errors.Is(err, domain.ErrBudgetExceeded) {
+			err = errors.New("internal server error")
+		}
 		if err != nil && errors.Is(err, ctx.Err()) {
 			return
 		}

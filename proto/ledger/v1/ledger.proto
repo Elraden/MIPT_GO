@@ -13,6 +13,8 @@ service LedgerService {
   rpc ListBudgets(google.protobuf.Empty) returns (ListBudgetsResponse);
   rpc GetReportSummary(ReportSummaryRequest) returns (ReportSummaryResponse);
   rpc ImportTransactions(ImportTransactionsRequest) returns (ImportSummary);
+  rpc ImportCSV(CSVFile) returns (ImportSummary);
+  rpc ExportCSV(google.protobuf.Empty) returns (CSVFile);
 }
 
 message Transaction {
@@ -52,10 +54,24 @@ message ListBudgetsResponse {
 message ReportSummaryRequest {
   string from = 1;
   string to = 2;
+  bool details = 3;
 }
 
 message ReportSummaryResponse {
   map<string, double> totals = 1;
+  double total = 2;
+  repeated CategorySummary categories = 3;
+}
+
+message CategorySummary {
+  string category = 1;
+  double total = 2;
+  optional double budget = 3;
+  optional double percent = 4;
+}
+
+message CSVFile {
+  bytes data = 1;
 }
 
 message ImportItem {

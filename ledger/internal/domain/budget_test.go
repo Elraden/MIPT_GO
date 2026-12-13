@@ -11,6 +11,7 @@ func TestBudgetValidate(t *testing.T) {
 		budget  Budget
 		wantErr string
 	}{
+		{name: "out of range", budget: Budget{Limit: 1e12, Category: "Food"}, wantErr: "budget limit out of range"},
 		{
 			name: "valid budget",
 			budget: Budget{

@@ -15,6 +15,8 @@ func TestTransactionValidate(t *testing.T) {
 		wantErr string
 	}{
 		{
+			name: "out of range", tx: Transaction{Amount: 1e12, Date: validDate, Category: "Food"}, wantErr: "amount out of range",
+		}, {
 			name: "valid transaction",
 			tx: Transaction{
 				Amount:   1000,

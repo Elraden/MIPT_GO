@@ -43,7 +43,7 @@ func TestImportTransactions(t *testing.T) {
 		{Index: 1, Error: "budget exceeded"},
 		{Index: 2, Error: "amount must be > 0"},
 		{Index: 3, Error: "invalid date"},
-		{Index: 4, Error: "storage unavailable"},
+		{Index: 4, Error: "internal server error"},
 	}
 	if err != nil || summary.Accepted != 2 || summary.Rejected != 4 || !slices.Equal(summary.Errors, want) {
 		t.Fatalf("unexpected summary: %+v, %v", summary, err)

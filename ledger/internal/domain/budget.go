@@ -1,6 +1,9 @@
 package domain
 
-import "math"
+import (
+	"math"
+	"strings"
+)
 
 type Budget struct {
 	Category string
@@ -9,6 +12,9 @@ type Budget struct {
 }
 
 func (b Budget) Validate() error {
+	if math.IsNaN(b.Limit) || math.IsInf(b.Limit, 0) || b.Limit >= 1e12 {
+		return validationError("budget limit out of range")
+	}
 	if b.Limit <= 0 {
 		return validationError("budget limit must be > 0")
 	}
@@ -16,7 +22,7 @@ func (b Budget) Validate() error {
 		return validationError("budget limit must have at most 2 decimal places")
 	}
 
-	if b.Category == "" {
+	if strings.TrimSpace(b.Category) == "" {
 		return validationError("category cannot be empty")
 	}
 
