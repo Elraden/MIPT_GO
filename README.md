@@ -1,6 +1,97 @@
+## Запуск через Docker Compose
+
+Команды выполняются из корня проекта в PowerShell. Нужны Docker с BuildKit, Compose с поддержкой `additional_contexts` и Goose. В Compose запускаются PostgreSQL (`db`), Redis (`redis`) и Gateway. Ledger используется как библиотека внутри Gateway.
+
+### Переменные окружения Compose
+
+Для локального запуска значения уже заданы в `docker-compose.yml`.
+
+| Переменная | Значение по умолчанию | Назначение |
+| --- | --- | --- |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD` | `postgres`, `postgres` | Пользователь и пароль локальной БД |
+| `POSTGRES_DB` | `cashapp` | Имя базы |
+| `DATABASE_URL` | `postgres://postgres:postgres@db:5432/cashapp?sslmode=disable` | Подключение Gateway внутри сети Compose |
+| `REDIS_ADDR` | `redis:6379` | Кеш отчётов |
+| `GATEWAY_PORT` | `8080` | Порт Gateway на компьютере |
+
+### 1. Запустить PostgreSQL
+
+```powershell
+docker compose up -d db
+docker compose ps db
+```
+
+Дождитесь статуса `healthy`. С компьютера база доступна по адресу `localhost:5434`, внутри сети Compose — `db:5432`.
+
+### 2. Применить миграции Goose
+
+```powershell
+$env:DATABASE_URL = "postgres://postgres:postgres@localhost:5434/cashapp?sslmode=disable"
+goose -dir ./ledger/migrations postgres "$env:DATABASE_URL" up
+goose -dir ./ledger/migrations postgres "$env:DATABASE_URL" status
+```
+
+### 3. Запустить Gateway
+
+Если порт `8080` занят, перед запуском выполните `$env:GATEWAY_PORT = "8081"`. Внутри контейнера Gateway всегда слушает порт `8080`.
+
+```powershell
+docker compose up -d gateway
+docker compose ps
+```
+
+Compose запустит Redis автоматически. Gateway стартует после успешной проверки PostgreSQL и Redis. Дождитесь статуса `healthy` у всех трёх сервисов.
+
+### 4. Проверить API
+
+```powershell
+$base = "http://$(docker compose port gateway 8080)"
+curl.exe "$base/ping"
+docker compose exec gateway wget -qO- http://localhost:8080/ping
+```
+
+Обе команды должны вернуть `pong`. Следующие запросы проверяют бюджеты, одиночный и пакетный импорт и отчёт на новой базе.
+
+```powershell
+'{"category":"Food","limit":500}' | curl.exe "$base/api/budgets" -H "Content-Type: application/json" --data-binary '@-'
+curl.exe "$base/api/budgets"
+'{"amount":450,"category":"Food","description":"Lunch","date":"2026-11-02"}' | curl.exe "$base/api/transactions" -H "Content-Type: application/json" --data-binary '@-'
+'[{"amount":10,"category":"Food","date":"2026-11-02"},{"amount":0,"category":"Food","date":"2026-11-02"}]' | curl.exe "$base/api/transactions/bulk?workers=4" -H "Content-Type: application/json" --data-binary '@-'
+curl.exe "$base/api/transactions"
+curl.exe "$base/api/reports/summary?from=2026-11-01&to=2026-11-30"
+```
+
+Пакетный импорт примет одну транзакцию и отклонит вторую. В отчёте сумма по категории `Food` составит 460.
+
+Остановить проект можно командой `docker compose down`. Данные PostgreSQL сохранятся в томе `pgdata`.
+
+### Сборка образов по отдельности
+
+```powershell
+docker build --build-context workspace=. -t cashcraft-gateway ./gateway
+docker build -t cashcraft-ledger ./ledger
+```
+
+Gateway собирается из `./gateway`. Дополнительный контекст `workspace` даёт доступ к `go.work` и исходникам Ledger. Образ Ledger содержит программу `ledger/cmd/demo` и файл `budgets.json`. Отдельный контейнер Ledger в Compose не запускается.
+
+### Проверка Gateway через docker run
+
+После шагов 1 и 2 можно запустить Gateway вручную вместо шага 3. Для этого примера нужен свободный порт `8080`.
+
+```powershell
+docker compose up -d --wait redis
+$network = (docker compose config --format json | ConvertFrom-Json).networks.default.name
+docker run --rm -d --name cashcraft-gateway-test --network $network -p 127.0.0.1:8080:8080 `
+  -e "DATABASE_URL=postgres://postgres:postgres@db:5432/cashapp?sslmode=disable" `
+  -e "REDIS_ADDR=redis:6379" cashcraft-gateway
+curl.exe http://localhost:8080/ping
+docker stop cashcraft-gateway-test
+docker compose down
+```
+
 ## Gateway
 
-Запуск:
+Для запуска без Compose сначала подготовьте PostgreSQL, миграции и Redis по инструкциям ниже.
 
 `cd gateway`  
 `go run .`
