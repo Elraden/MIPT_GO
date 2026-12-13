@@ -4,24 +4,35 @@ import (
 	"context"
 	"ledger/internal/domain"
 	"math"
+	"sync"
 	"time"
 )
 
 type fakeCategoryWriter struct {
+	mu           sync.Mutex
+	beforeWrite  func(context.Context, string) error
 	budgets      domain.BudgetRepository
 	transactions domain.TransactionRepository
 }
 
-func (w fakeCategoryWriter) WithCategory(
+func (w *fakeCategoryWriter) WithCategory(
 	ctx context.Context,
 	category string,
 	fn func(domain.BudgetRepository, domain.TransactionRepository) error,
 ) error {
+	if w.beforeWrite != nil {
+		if err := w.beforeWrite(ctx, category); err != nil {
+			return err
+		}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	return fn(w.budgets, w.transactions)
 }
 
 func newTestService(budgets domain.BudgetRepository, transactions domain.TransactionRepository) *LedgerService {
-	return NewLedgerService(budgets, transactions, fakeCategoryWriter{budgets, transactions}, nil, nil)
+	writer := &fakeCategoryWriter{budgets: budgets, transactions: transactions}
+	return NewLedgerService(budgets, transactions, writer, nil, nil)
 }
 
 type fakeBudgetRepository struct {

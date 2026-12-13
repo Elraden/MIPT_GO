@@ -14,6 +14,58 @@ import (
 	"time"
 )
 
+func TestBulkIntegration(t *testing.T) {
+	dsn := os.Getenv("LEDGER_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set LEDGER_TEST_DATABASE_URL to use a migrated test database")
+	}
+	t.Setenv("DATABASE_URL", dsn)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	svc, cleanup, err := ledger.NewService(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	category := "bulk-" + rand.Text()
+	if err := svc.SetBudget(ctx, ledger.Budget{Category: category, Limit: 0.30}); err != nil {
+		t.Fatal(err)
+	}
+	row := fmt.Sprintf(`{"category":%q,"amount":0.10,"date":"2026-11-02"}`, category)
+	body := "[" + strings.Repeat(row+",", 8) + `{"date":"bad"}]`
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/transactions/bulk?workers=8", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	NewHandler(svc).BulkTransactionsHandler(rec, req)
+	var summary ledger.ImportSummary
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &summary) != nil ||
+		summary.Accepted != 3 || summary.Rejected != 6 || len(summary.Errors) != 6 {
+		t.Fatalf("unexpected bulk response: %d %s", rec.Code, rec.Body.String())
+	}
+	last := -1
+	for i, issue := range summary.Errors {
+		if issue.Index <= last || (i < 5 && issue.Error != "budget exceeded") {
+			t.Fatalf("unexpected failure: %+v", issue)
+		}
+		last = issue.Index
+	}
+	if last != 8 || summary.Errors[5].Error != "invalid date: expected YYYY-MM-DD" {
+		t.Fatalf("unexpected date error: %+v", summary.Errors[5])
+	}
+	saved, err := svc.ListTransactions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, tx := range saved {
+		if tx.Category == category {
+			count++
+		}
+	}
+	if count != 3 {
+		t.Errorf("expected 3 saved transactions, got %d", count)
+	}
+}
+
 func TestBudgetIntegration(t *testing.T) {
 	dsn := os.Getenv("LEDGER_TEST_DATABASE_URL")
 	if dsn == "" {
