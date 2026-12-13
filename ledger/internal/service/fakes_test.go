@@ -217,3 +217,5 @@ func (c *fakeReportCache) Set(
 
 	return nil
 }
+
+func (r *fakeReportRepository) Version(ctx context.Context) (int64, error) { return 0, nil }

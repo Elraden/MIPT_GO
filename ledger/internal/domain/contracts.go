@@ -30,6 +30,7 @@ type CategoryWriter interface {
 }
 
 type ReportRepository interface {
+	Version(ctx context.Context) (int64, error)
 	ListCategories(ctx context.Context, from, to time.Time) ([]string, error)
 	SumByCategory(ctx context.Context, category string, from, to time.Time) (float64, error)
 }

@@ -32,7 +32,7 @@ func (w *CategoryWriter) WithCategory(
 	}
 	defer tx.Rollback()
 
-	_, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", category)
+	_, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))", category, domain.Owner(ctx))
 	if err != nil {
 		return fmt.Errorf("failed to lock category: %w", err)
 	}

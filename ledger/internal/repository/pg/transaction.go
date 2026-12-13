@@ -28,9 +28,9 @@ func (r *TransactionRepository) Add(
 			amount,
 			category,
 			description,
-			date
+			date, user_id
 		)
-		VALUES($1, $2, $3, $4)
+		VALUES($1, $2, $3, $4, $5)
 		RETURNING id
 	`
 	err := r.db.QueryRowContext(
@@ -39,13 +39,16 @@ func (r *TransactionRepository) Add(
 		tx.Amount,
 		tx.Category,
 		tx.Description,
-		tx.Date,
+		tx.Date, domain.Owner(ctx),
 	).Scan(&tx.ID)
 
 	if err != nil {
 		return domain.Transaction{}, fmt.Errorf("failed to save transaction: %w", err)
 	}
 
+	if _, err = r.db.ExecContext(ctx, "UPDATE users SET report_version=report_version+1 WHERE id=$1", domain.Owner(ctx)); err != nil {
+		return domain.Transaction{}, fmt.Errorf("failed to update report version: %w", err)
+	}
 	return tx, nil
 }
 
@@ -57,11 +60,11 @@ func (r *TransactionRepository) List(ctx context.Context) ([]domain.Transaction,
 			category,
 			COALESCE(description, ''),
 			date
-		FROM expenses
+		FROM expenses WHERE user_id=$1
 		ORDER BY date DESC, id DESC;
 	`
 
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := r.db.QueryContext(ctx, query, domain.Owner(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("failed to load transactions: %w", err)
 	}
@@ -95,10 +98,10 @@ func (r *TransactionRepository) SumCentsByCategory(
 	query := `
 		SELECT (COALESCE(SUM(amount), 0) * 100)::bigint
 		FROM expenses
-		WHERE category = $1;
+		WHERE category = $1 AND user_id=$2;
 	`
 	var totalAmount int64
-	err := r.db.QueryRowContext(ctx, query, category).Scan(&totalAmount)
+	err := r.db.QueryRowContext(ctx, query, category, domain.Owner(ctx)).Scan(&totalAmount)
 
 	if err != nil {
 		return 0, fmt.Errorf("failed to calculate expenses: %w", err)

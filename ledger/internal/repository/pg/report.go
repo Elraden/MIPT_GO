@@ -27,9 +27,9 @@ func (r *ReportRepository) ListCategories(
 	rows, err := r.db.QueryContext(ctx, `
 		SELECT DISTINCT category
 		FROM expenses
-		WHERE date BETWEEN $1 AND $2
+		WHERE date BETWEEN $1 AND $2 AND user_id=$3
 		ORDER BY category
-	`, from, to)
+	`, from, to, domain.Owner(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("failed to list report categories: %w", err)
 	}
@@ -58,10 +58,16 @@ func (r *ReportRepository) SumByCategory(
 	err := r.db.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(amount), 0)
 		FROM expenses
-		WHERE category = $1 AND date BETWEEN $2 AND $3
-	`, category, from, to).Scan(&total)
+		WHERE category = $1 AND date BETWEEN $2 AND $3 AND user_id=$4
+	`, category, from, to, domain.Owner(ctx)).Scan(&total)
 	if err != nil {
 		return 0, fmt.Errorf("failed to sum report expenses: %w", err)
 	}
 	return total, nil
+}
+
+func (r *ReportRepository) Version(ctx context.Context) (int64, error) {
+	var version int64
+	err := r.db.QueryRowContext(ctx, "SELECT report_version FROM users WHERE id=$1", domain.Owner(ctx)).Scan(&version)
+	return version, err
 }

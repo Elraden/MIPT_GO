@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"cashcraft/auth/token"
 	"ledger"
 	"ledger/internal/grpcserver"
 	pb "ledger/ledger/v1"
@@ -21,6 +22,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	key, err := token.FromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
 	svc, cleanup, err := ledger.NewService(ctx)
 	if err != nil {
 		log.Fatalf("failed to initialize Ledger: %v", err)
@@ -37,7 +42,7 @@ func main() {
 		log.Fatalf("failed to listen on %s: %v", addr, err)
 	}
 
-	server := grpc.NewServer()
+	server := grpc.NewServer(grpc.UnaryInterceptor(grpcserver.Authenticate(key)))
 	pb.RegisterLedgerServiceServer(server, grpcserver.New(svc))
 	healthpb.RegisterHealthServer(server, health.NewServer())
 	go func() {

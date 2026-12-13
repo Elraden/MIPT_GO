@@ -128,7 +128,7 @@ func TestGetReportSummary(t *testing.T) {
 	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	expectedKey := "report:summary:2026-12-01:2026-12-31"
+	expectedKey := "report:summary:0:0:2026-12-01:2026-12-31"
 
 	cachedItems := []domain.ReportSummaryItem{
 		{Category: "Food", Total: 3000},

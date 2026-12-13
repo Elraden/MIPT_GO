@@ -18,8 +18,12 @@ func (s *LedgerService) GetReportSummary(
 		return nil, err
 	}
 
+	version, err := s.reports.Version(ctx)
+	if err != nil {
+		return nil, err
+	}
 	key := fmt.Sprintf(
-		"report:summary:%s:%s",
+		"report:summary:%d:%d:%s:%s", domain.Owner(ctx), version,
 		from.Format("2006-01-02"),
 		to.Format("2006-01-02"),
 	)

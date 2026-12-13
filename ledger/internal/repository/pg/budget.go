@@ -25,13 +25,13 @@ func (r *BudgetRepository) Upsert(
 	budget domain.Budget,
 ) error {
 	query := `
-		INSERT INTO budgets(category, limit_amount)
-		VALUES($1, $2)
-		ON CONFLICT(category)
+		INSERT INTO budgets(category, limit_amount,user_id)
+		VALUES($1, $2,$3)
+		ON CONFLICT(user_id, category)
 		DO UPDATE SET limit_amount = EXCLUDED.limit_amount
 	`
 
-	_, err := r.db.ExecContext(ctx, query, budget.Category, budget.Limit)
+	_, err := r.db.ExecContext(ctx, query, budget.Category, budget.Limit, domain.Owner(ctx))
 	if err != nil {
 		return fmt.Errorf("failed to save budget: %w", err)
 	}
@@ -49,10 +49,10 @@ func (r *BudgetRepository) GetByCategory(
 	query := `
 		SELECT category, limit_amount
 		FROM budgets
-		WHERE category = $1
+		WHERE category = $1 AND user_id=$2
 	`
 
-	err := r.db.QueryRowContext(ctx, query, category).Scan(
+	err := r.db.QueryRowContext(ctx, query, category, domain.Owner(ctx)).Scan(
 		&budget.Category, &budget.Limit,
 	)
 
@@ -70,11 +70,11 @@ func (r *BudgetRepository) List(
 	ctx context.Context,
 ) ([]domain.Budget, error) {
 	query := `SELECT category, limit_amount
-			FROM budgets
+			FROM budgets WHERE user_id=$1
 			ORDER BY category
 	`
 
-	rows, err := r.db.QueryContext(ctx, query)
+	rows, err := r.db.QueryContext(ctx, query, domain.Owner(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("failed to load budgets: %w", err)
 	}

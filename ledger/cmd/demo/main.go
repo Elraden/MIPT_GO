@@ -8,10 +8,21 @@ import (
 	"log"
 	"os"
 	"time"
+
+	"cashcraft/auth/token"
+	"ledger/internal/domain"
 )
 
 func main() {
-	ctx := context.Background()
+	key, err := token.FromEnv()
+	if err != nil {
+		log.Fatal(err)
+	}
+	id, err := key.Verify("Bearer " + os.Getenv("DEMO_TOKEN"))
+	if err != nil {
+		log.Fatal("set DEMO_TOKEN to a valid access token")
+	}
+	ctx := domain.WithOwner(context.Background(), id)
 
 	svc, cleanup, err := ledger.NewService(ctx)
 	if err != nil {
