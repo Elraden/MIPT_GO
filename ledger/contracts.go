@@ -5,8 +5,13 @@ import (
 	"ledger/internal/service"
 )
 
+const MaxImportWorkers = service.MaxImportWorkers
+
 type Budget = domain.Budget
 type Transaction = domain.Transaction
+type ImportItem = service.ImportItem
+type ImportSummary = service.ImportSummary
+type ImportError = service.ImportError
 type ReportSummaryItem = domain.ReportSummaryItem
 type Validatable = domain.Validatable
 
