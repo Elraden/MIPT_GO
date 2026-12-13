@@ -15,11 +15,12 @@ endif
 .PHONY: build test migrate-up migrate-down compose-up compose-down logs proto
 
 build:
+	go build -o bin/auth$(EXE) ./auth
 	go build -o bin/gateway$(EXE) ./gateway
 	go build -o bin/ledger$(EXE) ./ledger/cmd/ledger
 
 test:
-	go test ./gateway/... ./ledger/...
+	go test -coverprofile=cover.out ./auth/... ./gateway/... ./ledger/...
 
 migrate-up:
 ifeq ($(MIGRATE_DB),compose)
@@ -34,12 +35,13 @@ compose-up:
 	docker compose up -d --build --wait
 
 compose-down:
-	docker compose down
+	docker compose --profile public down
 
 logs:
-	docker compose logs -f gateway ledger db
+	docker compose logs -f gateway ledger auth db
 
 PROTO_PATH = -I ./proto $(if $(PROTO_INCLUDE),-I "$(PROTO_INCLUDE)")
 proto:
+	protoc $(PROTO_PATH) --go_out=./auth --go_opt=paths=source_relative --go-grpc_out=./auth --go-grpc_opt=paths=source_relative proto/auth/v1/auth.proto
 	protoc $(PROTO_PATH) --go_out=./ledger --go_opt=paths=source_relative --go-grpc_out=./ledger --go-grpc_opt=paths=source_relative $(PROTO)
 	protoc $(PROTO_PATH) --go_out=./gateway --go_opt=paths=source_relative --go-grpc_out=./gateway --go-grpc_opt=paths=source_relative $(PROTO)

@@ -1,0 +1,11 @@
+**
+!auth/
+!gateway/
+!ledger/
+!auth/**
+!gateway/**
+!ledger/**
+**/.env*
+**/*_test.go
+**/*.out
+**/*.exe

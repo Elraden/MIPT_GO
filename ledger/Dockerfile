@@ -1,13 +1,15 @@
 FROM golang:1.27.1-alpine AS builder
 
-WORKDIR /src
-COPY go.mod go.sum ./
+WORKDIR /src/ledger
+COPY auth/go.mod auth/go.sum /src/auth/
+COPY ledger/go.mod ledger/go.sum ./
 RUN go mod download
 
-COPY *.go ./
-COPY internal ./internal
-COPY ledger ./ledger
-COPY cmd/ledger ./cmd/ledger
+COPY auth/token /src/auth/token
+COPY ledger/ledger ./ledger
+COPY ledger/cmd/ledger ./cmd/ledger
+COPY ledger/*.go ./
+COPY ledger/internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ledger ./cmd/ledger
 
 FROM alpine:3.23.3 AS runner
