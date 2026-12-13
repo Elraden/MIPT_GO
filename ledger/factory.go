@@ -23,10 +23,11 @@ func NewService(ctx context.Context) (Service, func(), error) {
 	transactionsRepo := pg.NewTransactionRepository(db)
 
 	reportsRepo := pg.NewReportRepository(db)
-	reportsCache := rediscache.NewReportCache(client)
+	reportsCache := rediscache.NewListCache[ReportSummaryItem](client)
+	budgetsCache := rediscache.NewListCache[Budget](client)
 
 	ledgerService := service.NewLedgerService(
-		budgetsRepo, transactionsRepo, pg.NewCategoryWriter(db), reportsRepo, reportsCache,
+		budgetsRepo, transactionsRepo, pg.NewCategoryWriter(db), reportsRepo, reportsCache, budgetsCache,
 	)
 
 	cleanup := func() {

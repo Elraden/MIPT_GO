@@ -5,28 +5,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"ledger/internal/domain"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 )
 
-type ReportCache struct {
+type ListCache[T any] struct {
 	client *redis.Client
 }
 
-func NewReportCache(client *redis.Client) *ReportCache {
-	return &ReportCache{
-		client: client,
-	}
+func NewListCache[T any](client *redis.Client) *ListCache[T] {
+	return &ListCache[T]{client: client}
 }
 
-var _ domain.ReportCache = (*ReportCache)(nil)
-
-func (c *ReportCache) Get(
+func (c *ListCache[T]) Get(
 	ctx context.Context,
 	key string,
-) ([]domain.ReportSummaryItem, bool, error) {
+) ([]T, bool, error) {
 	cached, err := c.client.Get(ctx, key).Bytes()
 
 	if errors.Is(err, redis.Nil) {
@@ -37,24 +32,24 @@ func (c *ReportCache) Get(
 		return nil, false, fmt.Errorf("failed to read cache: %w", err)
 	}
 
-	var result []domain.ReportSummaryItem
+	var result []T
 
 	if err := json.Unmarshal(cached, &result); err != nil {
-		return nil, false, fmt.Errorf("failed to decode cached report: %w", err)
+		return nil, false, fmt.Errorf("failed to decode cached list: %w", err)
 	}
 
 	return result, true, nil
 }
 
-func (c *ReportCache) Set(
+func (c *ListCache[T]) Set(
 	ctx context.Context,
 	key string,
-	items []domain.ReportSummaryItem,
+	items []T,
 	ttl time.Duration,
 ) error {
 	data, err := json.Marshal(items)
 	if err != nil {
-		return fmt.Errorf("failed to encode report: %w", err)
+		return fmt.Errorf("failed to encode list: %w", err)
 	}
 	if err := c.client.Set(
 		ctx,
@@ -66,4 +61,8 @@ func (c *ReportCache) Set(
 	}
 
 	return nil
+}
+
+func (c *ListCache[T]) Delete(ctx context.Context, key string) error {
+	return c.client.Del(ctx, key).Err()
 }

@@ -35,7 +35,14 @@ type ReportRepository interface {
 	SumByCategory(ctx context.Context, category string, from, to time.Time) (float64, error)
 }
 
-type ReportCache interface {
-	Get(ctx context.Context, key string) ([]ReportSummaryItem, bool, error)
-	Set(ctx context.Context, key string, items []ReportSummaryItem, ttl time.Duration) error
+type ListCache[T any] interface {
+	Get(ctx context.Context, key string) ([]T, bool, error)
+	Set(ctx context.Context, key string, items []T, ttl time.Duration) error
+}
+
+type ReportCache = ListCache[ReportSummaryItem]
+
+type BudgetCache interface {
+	ListCache[Budget]
+	Delete(ctx context.Context, key string) error
 }

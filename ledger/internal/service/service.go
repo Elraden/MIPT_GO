@@ -4,14 +4,17 @@ import (
 	"context"
 	"ledger/internal/domain"
 	"math"
+	"sync"
 )
 
 type LedgerService struct {
-	budgets      domain.BudgetRepository
-	transactions domain.TransactionRepository
-	writer       domain.CategoryWriter
-	reports      domain.ReportRepository
-	cache        domain.ReportCache
+	budgets       domain.BudgetRepository
+	transactions  domain.TransactionRepository
+	writer        domain.CategoryWriter
+	reports       domain.ReportRepository
+	cache         domain.ReportCache
+	budgetCache   domain.BudgetCache
+	budgetRefresh sync.RWMutex
 }
 
 func NewLedgerService(
@@ -20,6 +23,7 @@ func NewLedgerService(
 	writer domain.CategoryWriter,
 	reports domain.ReportRepository,
 	cache domain.ReportCache,
+	budgetCache domain.BudgetCache,
 ) *LedgerService {
 	return &LedgerService{
 		budgets:      budgets,
@@ -27,30 +31,11 @@ func NewLedgerService(
 		writer:       writer,
 		reports:      reports,
 		cache:        cache,
+		budgetCache:  budgetCache,
 	}
 }
 
 var _ Service = (*LedgerService)(nil)
-
-func (s *LedgerService) SetBudget(
-	ctx context.Context,
-	budget domain.Budget,
-) error {
-	if err := budget.Validate(); err != nil {
-		return err
-	}
-
-	upsert := func(budgets domain.BudgetRepository, _ domain.TransactionRepository) error {
-		return budgets.Upsert(ctx, budget)
-	}
-	return s.writer.WithCategory(ctx, budget.Category, upsert)
-}
-
-func (s *LedgerService) ListBudgets(
-	ctx context.Context,
-) ([]domain.Budget, error) {
-	return s.budgets.List(ctx)
-}
 
 func (s *LedgerService) ListTransactions(
 	ctx context.Context,

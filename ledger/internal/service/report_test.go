@@ -33,7 +33,7 @@ func TestReportParallelCategories(t *testing.T) {
 			time.Sleep(200 * time.Millisecond)
 			return 78, nil
 		}
-		svc := NewLedgerService(nil, nil, nil, repo, &fakeReportCache{})
+		svc := NewLedgerService(nil, nil, nil, repo, &fakeReportCache{}, nil)
 		var output bytes.Buffer
 		defer log.SetOutput(log.Writer())
 		log.SetOutput(&output)
@@ -54,7 +54,7 @@ func TestReportParallelCategories(t *testing.T) {
 }
 
 func TestReportEmptyRange(t *testing.T) {
-	svc := NewLedgerService(nil, nil, nil, &fakeReportRepository{}, &fakeReportCache{})
+	svc := NewLedgerService(nil, nil, nil, &fakeReportRepository{}, &fakeReportCache{}, nil)
 	now := time.Now()
 	items, err := svc.GetReportSummary(t.Context(), now, now)
 	if err != nil || items == nil || len(items) != 0 {
@@ -67,7 +67,7 @@ func TestReportAlreadyCancelled(t *testing.T) {
 	cancel()
 	cache := &fakeReportCache{found: true}
 	repo := &fakeReportRepository{}
-	svc := NewLedgerService(nil, nil, nil, repo, cache)
+	svc := NewLedgerService(nil, nil, nil, repo, cache, nil)
 	now := time.Now()
 	items, err := svc.GetReportSummary(ctx, now, now)
 	if !errors.Is(err, context.Canceled) || items != nil || cache.getCalls != 0 || repo.calls != 0 {
@@ -108,7 +108,7 @@ func TestReportCancelsWorkers(t *testing.T) {
 					return 0, ctx.Err()
 				}
 				cache := &fakeReportCache{}
-				svc := NewLedgerService(nil, nil, nil, repo, cache)
+				svc := NewLedgerService(nil, nil, nil, repo, cache, nil)
 				now := time.Now()
 				items, err := svc.GetReportSummary(ctx, now, now)
 				if !errors.Is(err, tt.want) || items != nil || cache.setCalls != 0 {
@@ -216,6 +216,7 @@ func TestGetReportSummary(t *testing.T) {
 				nil,
 				reportsRepo,
 				cache,
+				nil,
 			)
 
 			result, err := svc.GetReportSummary(ctx, from, to)
@@ -318,6 +319,7 @@ func TestGetReportSummaryRepeatedRequest(t *testing.T) {
 		nil,
 		reportsRepo,
 		cache,
+		nil,
 	)
 
 	firstResult, err := svc.GetReportSummary(ctx, from, to)

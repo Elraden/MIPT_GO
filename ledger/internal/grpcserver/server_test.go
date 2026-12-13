@@ -72,7 +72,7 @@ func TestReportSummary(t *testing.T) {
 }
 
 func TestImportValidation(t *testing.T) {
-	server := New(service.NewLedgerService(nil, nil, nil, nil, nil))
+	server := New(service.NewLedgerService(nil, nil, nil, nil, nil, nil))
 	ctx := t.Context()
 	_, err := server.AddTransaction(ctx, &pb.CreateTransactionRequest{Date: "bad"})
 	if status.Code(err) != codes.InvalidArgument {

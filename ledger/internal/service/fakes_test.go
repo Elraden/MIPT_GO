@@ -32,7 +32,7 @@ func (w *fakeCategoryWriter) WithCategory(
 
 func newTestService(budgets domain.BudgetRepository, transactions domain.TransactionRepository) *LedgerService {
 	writer := &fakeCategoryWriter{budgets: budgets, transactions: transactions}
-	return NewLedgerService(budgets, transactions, writer, nil, nil)
+	return NewLedgerService(budgets, transactions, writer, nil, nil, nil)
 }
 
 type fakeBudgetRepository struct {
