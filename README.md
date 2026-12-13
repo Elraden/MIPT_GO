@@ -1,38 +1,68 @@
 # CashCraft · Система аналитики личных трат
 
-Автор проекта — Сергей Морозов ([Elraden](https://github.com/Elraden)).
+Автор: Сергей Морозов ([Elraden](https://github.com/Elraden)).
 
 ## Запуск через Docker Compose
 
-Команды выполняются из корня проекта в PowerShell. Нужны Docker Compose, GNU Make и Goose. Gateway принимает HTTP-запросы от Google Таблиц и других клиентов. Он вызывает Auth и Ledger по gRPC. Auth регистрирует пользователей и выдаёт JWT. Ledger ведёт бюджеты и расходы в PostgreSQL, кеширует отчёты и списки бюджетов в Redis и работает с CSV.
+Gateway принимает HTTP-запросы от Google Таблиц и других клиентов. Он вызывает Auth и Ledger по gRPC. Auth регистрирует пользователей и выдаёт JWT. Ledger ведёт бюджеты и расходы в PostgreSQL, кеширует отчёты и списки бюджетов в Redis и работает с CSV.
+
+Выполняйте команды из корня проекта. Понадобятся Docker с Compose v2 и поддержкой `--wait`, GNU Make и Goose. Для примеров под Linux нужны Bash, OpenSSL, curl и jq.
 
 ### Переменные окружения Compose
 
-Если порт `8080` занят, задайте `GATEWAY_PORT=8081` в `.env` или выполните `$env:GATEWAY_PORT = "8081"` в текущем окне PowerShell.
+По умолчанию Gateway доступен по адресу `http://localhost:8080`.
 
-| Переменная | Значение по умолчанию | Назначение |
-| --- | --- | --- |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD` | `postgres`, `postgres` | Пользователь и пароль локальной БД |
-| `POSTGRES_DB` | `cashapp` | Имя базы |
-| `DB_PORT` | `5434` | Порт PostgreSQL на компьютере |
-| `DATABASE_URL` | `postgres://postgres:postgres@localhost:5434/cashapp?sslmode=disable` | Goose на компьютере |
-| `LEDGER_DATABASE_URL` | `postgres://postgres:postgres@db:5432/cashapp?sslmode=disable` | Compose передаёт этот адрес в `DATABASE_URL` контейнеров Auth и Ledger |
-| `MIGRATE_DB` | `compose` | При значении `external` команда миграции использует уже запущенную БД |
-| `LEDGER_PORT` | `50051` | Порт gRPC-сервера |
-| `LEDGER_ADDR` | `ledger:50051` | Адрес Ledger для Gateway в сети Compose |
-| `AUTH_PORT` | `50052` | Порт gRPC-сервера Auth |
-| `AUTH_ADDR` | `auth:50052` | Адрес Auth для Gateway в сети Compose |
-| `JWT_SECRET` | Задайте перед запуском | Общий случайный ключ подписи, минимум 32 байта |
-| `JWT_TTL` | `1h` | Срок действия токена |
-| `REQUEST_TIMEOUT` | `2s` | Таймаут HTTP-запроса и вызова gRPC |
-| `REDIS_ADDR` | `redis:6379` | Адрес Redis внутри Compose |
-| `REDIS_DB` | `0` | Номер базы Redis |
-| `REDIS_PASSWORD` | пусто | Необязательный пароль для Redis и Ledger |
-| `GATEWAY_PORT` | `8080` | Порт Gateway на компьютере |
+| Переменная                           | Значение по умолчанию                                                 | Назначение                                                             |
+| ------------------------------------ | --------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD` | `postgres`, `postgres`                                                | Пользователь и пароль локальной БД                                     |
+| `POSTGRES_DB`                        | `cashapp`                                                             | Имя базы                                                               |
+| `DB_PORT`                            | `5434`                                                                | Порт PostgreSQL на компьютере                                          |
+| `DATABASE_URL`                       | `postgres://postgres:postgres@localhost:5434/cashapp?sslmode=disable` | Goose на компьютере                                                    |
+| `LEDGER_DATABASE_URL`                | `postgres://postgres:postgres@db:5432/cashapp?sslmode=disable`        | Compose передаёт этот адрес в `DATABASE_URL` контейнеров Auth и Ledger |
+| `MIGRATE_DB`                         | `compose`                                                             | При значении `external` команда миграции использует уже запущенную БД  |
+| `LEDGER_PORT`                        | `50051`                                                               | Порт gRPC-сервера                                                      |
+| `LEDGER_ADDR`                        | `ledger:50051`                                                        | Адрес Ledger для Gateway в сети Compose                                |
+| `AUTH_PORT`                          | `50052`                                                               | Порт gRPC-сервера Auth                                                 |
+| `AUTH_ADDR`                          | `auth:50052`                                                          | Адрес Auth для Gateway в сети Compose                                  |
+| `JWT_SECRET`                         | Задайте перед запуском                                                | Общий случайный ключ подписи, минимум 32 байта                         |
+| `JWT_TTL`                            | `1h`                                                                  | Срок действия токена                                                   |
+| `REQUEST_TIMEOUT`                    | `2s`                                                                  | Таймаут HTTP-запроса и вызова gRPC                                     |
+| `REDIS_ADDR`                         | `redis:6379`                                                          | Адрес Redis внутри Compose                                             |
+| `REDIS_DB`                           | `0`                                                                   | Номер базы Redis                                                       |
+| `REDIS_PASSWORD`                     | пусто                                                                 | Необязательный пароль для Redis и Ledger                               |
+| `GATEWAY_PORT`                       | `8080`                                                                | Порт Gateway на компьютере                                             |
 
 ### 1. Подготовить окружение и запустить сервисы
 
-```powershell
+**Linux**
+
+Если уже установлены Docker Compose и Go, установите остальные инструменты.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y make openssl curl jq
+go install github.com/pressly/goose/v3/cmd/goose@v3.29.0
+export PATH="$(go env GOPATH)/bin:$PATH"
+```
+
+Создайте `.env` и сгенерируйте ключ, если он ещё не задан.
+
+```bash
+(
+    set -e
+    umask 077
+    [ -f .env ] || cp .env.example .env
+    if ! grep -Eq '^JWT_SECRET=.+' .env; then
+        secret=$(openssl rand -hex 48)
+        sed -i '/^JWT_SECRET=/d' .env
+        printf '\nJWT_SECRET=%s\n' "$secret" >> .env
+    fi
+)
+```
+
+**Windows**
+
+```
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 if (-not (Select-String -Path .env -Pattern '^JWT_SECRET=.+' -Quiet)) {
     $bytes = New-Object byte[] 48
@@ -40,22 +70,36 @@ if (-not (Select-String -Path .env -Pattern '^JWT_SECRET=.+' -Quiet)) {
     $lines = Get-Content .env | Where-Object { $_ -notmatch '^JWT_SECRET=' }
     $lines + ("JWT_SECRET=" + [Convert]::ToBase64String($bytes)) | Set-Content -Encoding ASCII .env
 }
+```
+
+**Запуск в Linux и Windows**
+
+Если меняете параметры PostgreSQL, обновите обе строки подключения в `.env`. Порт в `LEDGER_ADDR` должен совпадать с `LEDGER_PORT`.
+
+```sh
+docker compose config --quiet
 make migrate-up
 make compose-up
 docker compose ps
 ```
 
-Секрет генерируется один раз. Не публикуйте `.env`. При обновлении с ДЗ №12 миграция сохраняет старые записи без владельца. Они не видны новым пользователям. Перед откатом миграции пользователей сделайте резервную копию. Откат удаляет аккаунты и может завершиться ошибкой, если у разных владельцев совпадают категории бюджетов.
-
-Если меняете параметры PostgreSQL, обновите обе строки подключения в `.env`. Порт в `LEDGER_ADDR` должен совпадать с `LEDGER_PORT`.
-
-`make migrate-up` запускает `db`, ждёт статуса `healthy` и применяет миграции Goose. Команда `make migrate-down` откатывает последнюю миграцию.
+`make migrate-up` запускает PostgreSQL, ждёт статуса `healthy` и применяет миграции Goose. Они создают таблицы пользователей, бюджетов и расходов.
 
 `make compose-up` собирает образы и запускает стенд. Для запуска по шагам после миграций выполните `docker compose up -d auth ledger`, затем `docker compose up -d gateway`. Проверьте логи командой `make logs`. Ledger должен вывести `Ledger gRPC listening on 0.0.0.0:50051`, а Gateway — `Connected to Ledger at ledger:50051`.
 
 ### 2. Проверить API
 
-```powershell
+**Linux**
+
+```bash
+base="http://$(docker compose port gateway 8080)"
+curl "$base/ping"
+docker compose exec gateway wget -qO- http://localhost:8080/ping
+```
+
+**Windows**
+
+```
 $base = "http://$(docker compose port gateway 8080)"
 curl.exe "$base/ping"
 docker compose exec gateway wget -qO- http://localhost:8080/ping
@@ -63,7 +107,18 @@ docker compose exec gateway wget -qO- http://localhost:8080/ping
 
 Обе команды должны вернуть `pong`. Регистрация и вход открыты, как и проверка `/ping`. Все финансовые операции требуют заголовок `Authorization: Bearer <JWT>`. Используйте тестовый email и пароль длиной от 8 до 72 байт. При повторном запуске пропустите регистрацию.
 
-```powershell
+**Linux**
+
+```bash
+credentials='{"email":"demo@example.org","password":"demo-local-2026"}'
+curl -fsS "$base/api/auth/register" -H "Content-Type: application/json" -d "$credentials" | jq '{token_type, expires_in}'
+TOKEN=$(curl -fsS "$base/api/auth/login" -H "Content-Type: application/json" -d "$credentials" | jq -er '.access_token')
+auth="Authorization: Bearer $TOKEN"
+```
+
+**Windows**
+
+```
 $credentials = '{"email":"demo@example.org","password":"demo-local-2026"}'
 $credentials | curl.exe "$base/api/auth/register" -H "Content-Type: application/json" --data-binary '@-'
 $session = $credentials | curl.exe "$base/api/auth/login" -H "Content-Type: application/json" --data-binary '@-' | ConvertFrom-Json
@@ -74,7 +129,20 @@ $auth = "Authorization: Bearer $($session.access_token)"
 
 Следующие команды проверяют запись и чтение данных нового пользователя.
 
-```powershell
+**Linux**
+
+```bash
+curl "$base/api/budgets" -H "$auth" -H "Content-Type: application/json" -d '{"category":"Food","limit":500}'
+curl "$base/api/budgets" -H "$auth"
+curl "$base/api/transactions" -H "$auth" -H "Content-Type: application/json" -d '{"amount":450,"category":"Food","description":"Lunch","date":"2026-11-02"}'
+curl "$base/api/transactions/bulk?workers=4" -H "$auth" -H "Content-Type: application/json" -d '[{"amount":10,"category":"Food","date":"2026-11-02"},{"amount":0,"category":"Food","date":"2026-11-02"}]'
+curl "$base/api/transactions" -H "$auth"
+curl "$base/api/reports/summary?from=2026-11-01&to=2026-11-30" -H "$auth"
+```
+
+**Windows**
+
+```
 '{"category":"Food","limit":500}' | curl.exe "$base/api/budgets" -H "$auth" -H "Content-Type: application/json" --data-binary '@-'
 curl.exe "$base/api/budgets" -H "$auth"
 '{"amount":450,"category":"Food","description":"Lunch","date":"2026-11-02"}' | curl.exe "$base/api/transactions" -H "$auth" -H "Content-Type: application/json" --data-binary '@-'
@@ -89,7 +157,7 @@ curl.exe "$base/api/reports/summary?from=2026-11-01&to=2026-11-30" -H "$auth"
 
 ### Сборка образов по отдельности
 
-```powershell
+```sh
 docker build -f auth/Dockerfile -t cashcraft-auth .
 docker build -f gateway/Dockerfile -t cashcraft-gateway .
 docker build -f ledger/Dockerfile -t cashcraft-ledger .
@@ -97,9 +165,9 @@ docker build -f ledger/Dockerfile -t cashcraft-ledger .
 
 ## Google Таблицы
 
-Для демонстрации без собственного домена можно запустить [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). Через временный HTTPS-адрес будет доступен Gateway, включая регистрацию. Используйте отдельную тестовую базу и вымышленные данные.
+Для демонстрации без собственного домена можно запустить [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/). Через временный HTTPS-адрес будет доступен Gateway, включая регистрацию.
 
-```powershell
+```sh
 docker compose --profile public up -d tunnel
 docker compose logs -f tunnel
 ```
@@ -122,13 +190,13 @@ docker compose logs -f tunnel
 
 При запуске Gateway ждёт ответа gRPC Health до 15 секунд для каждого сервиса. Запрос `GET /ping` тоже проверяет Ledger и при успехе возвращает `pong`.
 
-| Статус gRPC | Статус HTTP |
-| --- | --- |
-| `InvalidArgument` | 400 |
-| `Unauthenticated` | 401 |
-| `AlreadyExists`, `FailedPrecondition`, `Aborted` | 409 |
-| `DeadlineExceeded`, `Canceled` | 504 |
-| Остальные ошибки | 500 |
+| Статус gRPC                                      | Статус HTTP |
+| ------------------------------------------------ | ----------- |
+| `InvalidArgument`                                | 400         |
+| `Unauthenticated`                                | 401         |
+| `AlreadyExists`, `FailedPrecondition`, `Aborted` | 409         |
+| `DeadlineExceeded`, `Canceled`                   | 504         |
+| Остальные ошибки                                 | 500         |
 
 ## Ledger
 
@@ -157,7 +225,7 @@ Ledger отвечает за:
 
 Файл `proto/ledger/v1/ledger.proto` описывает методы для бюджетов, транзакций, отчёта и пакетного импорта, а также CSV. Файл `proto/auth/v1/auth.proto` описывает регистрацию и вход. Для изменения контракта установите `protoc` и два Go-плагина. Каталог с плагинами должен быть в `PATH`.
 
-```powershell
+```sh
 go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
 go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
 make proto
@@ -189,9 +257,7 @@ make proto
 
 ## Миграции Goose
 
-Миграции находятся в:
-
-`ledger/migrations`
+Миграции находятся в `ledger/migrations`. Примените их перед первым запуском Auth и Ledger.
 
 ### Применить миграции:
 
@@ -205,7 +271,7 @@ make proto
 
 `goose -dir ./ledger/migrations postgres "$DATABASE_URL" down`
 
-Миграции необходимо применить перед первым запуском Auth и Ledger.
+В Compose ту же операцию выполняет `make migrate-down`. Откат миграции `00003_users` удаляет таблицу пользователей и восстанавливает уникальность категорий бюджетов для всей базы.
 
 ## Redis
 
@@ -213,18 +279,29 @@ Ledger подключается через `go-redis/v9` и проверяет �
 
 Для отдельного запуска Redis без Compose выполните `docker run -p 127.0.0.1:6379:6379 --name cashcraft-redis -d redis:7-alpine`. По умолчанию локальный Ledger использует `REDIS_ADDR=localhost:6379`, `REDIS_DB=0` и пустой пароль.
 
-| Данные | Ключ | TTL |
-| --- | --- | --- |
+| Данные                   | Ключ                                             | TTL       |
+| ------------------------ | ------------------------------------------------ | --------- |
 | Суммы расходов за период | `report:summary:<user_id>:<version>:<from>:<to>` | 30 секунд |
-| Список бюджетов | `budgets:all:<user_id>` | 20 секунд |
+| Список бюджетов          | `budgets:all:<user_id>`                          | 20 секунд |
 
 Идентификатор пользователя берётся из проверенного JWT. При первом чтении Ledger получает данные из PostgreSQL и сохраняет JSON в Redis. Повторный запрос с тем же ключом использует кеш. После успешного изменения лимита Ledger выполняет `DEL` для списка бюджетов этого пользователя. Проверка лимита при записи расхода всегда выполняется в транзакции PostgreSQL.
 
 ### Проверка кеша
 
-После входа из раздела «Проверить API» выполните команды в том же окне PowerShell. При двух запросах подряд используйте один аккаунт и один период. Для первого запроса без кеша выберите период, который не запрашивали последние 30 секунд.
+После входа из раздела «Проверить API» выполните команды в том же терминале. При двух запросах подряд используйте один аккаунт и один период. Для первого запроса без кеша выберите период, который не запрашивали последние 30 секунд.
 
-```powershell
+**Linux**
+
+```bash
+url="$base/api/reports/summary?from=2026-12-01&to=2026-12-31&details=true"
+curl -fsS "$url" -H "$auth"
+curl -fsS "$url" -H "$auth"
+docker compose logs ledger | grep -E 'report cache|budgets cache' | tail -n 4
+```
+
+**Windows**
+
+```
 $url = "$base/api/reports/summary?from=2026-12-01&to=2026-12-31&details=true"
 curl.exe -fsS "$url" -H "$auth"
 curl.exe -fsS "$url" -H "$auth"
@@ -233,7 +310,17 @@ docker compose logs ledger | Select-String 'report cache|budgets cache' | Select
 
 Расширенный отчёт запрашивает и суммы, и бюджеты. При пустом кеше ожидаются `report cache miss` и `budgets cache miss`, затем `report cache hit` и `budgets cache hit`. Измените лимит через лист «Бюджеты» или `POST /api/budgets`. В логе появится `budgets cache invalidated`. Следующий запрос списка даст `miss`, а повторный в течение 20 секунд — `hit`.
 
-```powershell
+**Linux**
+
+```bash
+curl -fsS "$base/api/budgets" -H "$auth"
+curl -fsS "$base/api/budgets" -H "$auth"
+docker compose logs ledger | grep -E 'budgets cache' | tail -n 3
+```
+
+**Windows**
+
+```
 curl.exe -fsS "$base/api/budgets" -H "$auth"
 curl.exe -fsS "$base/api/budgets" -H "$auth"
 docker compose logs ledger | Select-String 'budgets cache' | Select-Object -Last 3
@@ -247,7 +334,7 @@ docker compose logs ledger | Select-String 'budgets cache' | Select-Object -Last
 
 `curl http://localhost:8080/ping`
 
-Для следующих примеров в Bash задайте `TOKEN` равным значению `access_token` из ответа на вход.
+В примерах для Bash используется `TOKEN` из раздела «Проверить API».
 
 ## Transactions
 
@@ -301,11 +388,9 @@ curl -X POST -H "Authorization: Bearer $TOKEN" "http://localhost:8080/api/transa
 
 ```json
 {
-  "accepted": 2,
-  "rejected": 1,
-  "errors": [
-    {"index": 1, "error": "amount must be > 0"}
-  ]
+    "accepted": 2,
+    "rejected": 1,
+    "errors": [{ "index": 1, "error": "amount must be > 0" }]
 }
 ```
 
@@ -331,7 +416,16 @@ amount,category,description,date
 0,Food,Invalid,2026-11-03
 ```
 
-```powershell
+**Linux**
+
+```bash
+curl "$base/api/transactions/import.csv" -H "$auth" -H "Content-Type: text/csv" --data-binary '@transactions.csv'
+curl "$base/api/transactions/export.csv" -H "$auth" -o expenses.csv
+```
+
+**Windows**
+
+```
 curl.exe "$base/api/transactions/import.csv" -H "$auth" -H "Content-Type: text/csv" --data-binary '@transactions.csv'
 curl.exe "$base/api/transactions/export.csv" -H "$auth" -o expenses.csv
 ```
@@ -388,8 +482,8 @@ curl.exe "$base/api/transactions/export.csv" -H "$auth" -o expenses.csv
 
 ```json
 [
-  {"category": "Food", "total": 460.75},
-  {"category": "Transport", "total": 80}
+    { "category": "Food", "total": 460.75 },
+    { "category": "Transport", "total": 80 }
 ]
 ```
 
@@ -397,19 +491,32 @@ curl.exe "$base/api/transactions/export.csv" -H "$auth" -o expenses.csv
 
 Для общего итога и доли бюджета добавьте `details=true`. В примере ниже учтены расходы из раздела быстрой проверки до импорта CSV.
 
-```powershell
+**Linux**
+
+```bash
+curl "$base/api/reports/summary?from=2026-11-01&to=2026-11-30&details=true" -H "$auth"
+```
+
+**Windows**
+
+```
 curl.exe "$base/api/reports/summary?from=2026-11-01&to=2026-11-30&details=true" -H "$auth"
 ```
 
 ```json
-{"total":460,"categories":[{"category":"Food","total":460,"budget":500,"percent":92}]}
-``
+{
+    "total": 460,
+    "categories": [
+        { "category": "Food", "total": 460, "budget": 500, "percent": 92 }
+    ]
+}
+```
 
 Процент равен расходам за выбранный период, делённым на текущий лимит категории и умноженным на 100. Если лимит не задан, `budget` и `percent` равны `null`. Сам лимит при записи проверяется по всем расходам категории пользователя за всё время.
 
 Ledger получает список категорий и для каждой запускает отдельную горутину. Пока идёт расчёт, каждые 400 мс в лог выводится `report calculation in progress`. После завершения или отмены расчёта тикер останавливается.
 
-При первом запросе данные получаются из PostgreSQL и сохраняются в Redis на 30 секунд. Ключ включает пользователя, версию данных и даты. Новая запись меняет версию. Для проверки выполните один и тот же запрос дважды и посмотрите `docker compose logs ledger | Select-String 'cache'`.
+При первом запросе данные получаются из PostgreSQL и сохраняются в Redis на 30 секунд. Ключ включает пользователя, версию данных и даты. Новая запись меняет версию. Для проверки выполните один и тот же запрос дважды и проверьте логи по [инструкции](#проверка-кеша).
 
 В логах:
 
@@ -447,9 +554,20 @@ Ledger получает список категорий и для каждой �
 
 Команда `make test` запускает тесты трёх модулей и создаёт `cover.out`. Проверить покрытие можно командой `go tool cover '-func=cover.out'`. Для проверки гонок используйте `go test -race ./auth/... ./gateway/... ./ledger/...` в окружении с CGO и C-компилятором.
 
-Интеграционные тесты создают пользователей, бюджеты и траты. Запускайте их только на тестовом стенде. После входа из раздела быстрой проверки выполните команды в том же окне PowerShell.
+Интеграционные тесты создают пользователей, бюджеты и траты. Запускайте их только на тестовом стенде. После входа из раздела «Проверить API» выполните команды в том же терминале. Если изменили `LEDGER_PORT`, замените `50051` на выбранный порт.
 
-```powershell
+**Linux**
+
+```bash
+export GATEWAY_TEST_URL="$base"
+export LEDGER_TEST_ADDR="localhost:50051"
+export LEDGER_TEST_TOKEN="$TOKEN"
+make test
+```
+
+**Windows**
+
+```
 $env:GATEWAY_TEST_URL = $base
 $env:LEDGER_TEST_ADDR = "localhost:50051"
 $env:LEDGER_TEST_TOKEN = $session.access_token
