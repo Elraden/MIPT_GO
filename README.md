@@ -1,8 +1,10 @@
 # CashCraft · Система аналитики личных трат
 
+Автор проекта — Сергей Морозов ([Elraden](https://github.com/Elraden)).
+
 ## Запуск через Docker Compose
 
-Команды выполняются из корня проекта в PowerShell. Нужны Docker Compose, GNU Make и Goose. Gateway принимает HTTP-запросы от Google Таблиц и других клиентов. Он вызывает Auth и Ledger по gRPC. Auth регистрирует пользователей и выдаёт JWT. Ledger ведёт бюджеты и расходы в PostgreSQL, кеширует отчёты в Redis и работает с CSV.
+Команды выполняются из корня проекта в PowerShell. Нужны Docker Compose, GNU Make и Goose. Gateway принимает HTTP-запросы от Google Таблиц и других клиентов. Он вызывает Auth и Ledger по gRPC. Auth регистрирует пользователей и выдаёт JWT. Ledger ведёт бюджеты и расходы в PostgreSQL, кеширует отчёты и списки бюджетов в Redis и работает с CSV.
 
 ### Переменные окружения Compose
 
@@ -23,7 +25,9 @@
 | `JWT_SECRET` | Задайте перед запуском | Общий случайный ключ подписи, минимум 32 байта |
 | `JWT_TTL` | `1h` | Срок действия токена |
 | `REQUEST_TIMEOUT` | `2s` | Таймаут HTTP-запроса и вызова gRPC |
-| `REDIS_ADDR` | `redis:6379` | Кеш отчётов |
+| `REDIS_ADDR` | `redis:6379` | Адрес Redis внутри Compose |
+| `REDIS_DB` | `0` | Номер базы Redis |
+| `REDIS_PASSWORD` | пусто | Необязательный пароль для Redis и Ledger |
 | `GATEWAY_PORT` | `8080` | Порт Gateway на компьютере |
 
 ### 1. Подготовить окружение и запустить сервисы
@@ -136,14 +140,14 @@ Ledger отвечает за:
 - хранение бюджетов и транзакций;
 - проверку лимитов бюджета;
 - формирование отчётов;
-- кеширование отчётов в Redis.
+- кеширование отчётов и списков бюджетов в Redis.
 
 ### Структура Ledger
 
 - `internal/domain` — сущности, их валидация и интерфейсы репозиториев.
 - `internal/repository/pg` — работа с PostgreSQL.
 - `internal/service` — бизнес-логика и проверка лимитов через интерфейсы репозиториев.
-- `internal/cache/rediscache` — кеширование отчётов в Redis.
+- `internal/cache/rediscache` — чтение и запись списков в Redis в формате JSON.
 - `factory.go` — создание сервиса и подключение зависимостей.
 - `cmd/ledger` — запуск gRPC-сервера.
 - `cmd/demo` — запись демонстрационных данных в аккаунт из `DEMO_TOKEN`. Для запуска нужны действующий токен без префикса Bearer, `JWT_SECRET`, доступ к БД и Redis.
@@ -205,27 +209,35 @@ make proto
 
 ## Redis
 
-Redis используется для кеширования результатов отчёта.
+Ledger подключается через `go-redis/v9` и проверяет соединение командой `PING`. При успешном запуске в логе появляется `Redis connected successfully` с адресом и номером базы. Compose запускает Redis автоматически. Если в `.env` указан `REDIS_PASSWORD`, его используют сервер Redis, проверка готовности и клиент Ledger.
 
-Запуск Redis через Docker:
+Для отдельного запуска Redis без Compose выполните `docker run -p 127.0.0.1:6379:6379 --name cashcraft-redis -d redis:7-alpine`. По умолчанию локальный Ledger использует `REDIS_ADDR=localhost:6379`, `REDIS_DB=0` и пустой пароль.
 
-`docker run -p 6379:6379 --name cashcraft-redis -d redis:7-alpine`
+| Данные | Ключ | TTL |
+| --- | --- | --- |
+| Суммы расходов за период | `report:summary:<user_id>:<version>:<from>:<to>` | 30 секунд |
+| Список бюджетов | `budgets:all:<user_id>` | 20 секунд |
 
-### Переменные окружения:
+Идентификатор пользователя берётся из проверенного JWT. При первом чтении Ledger получает данные из PostgreSQL и сохраняет JSON в Redis. Повторный запрос с тем же ключом использует кеш. После успешного изменения лимита Ledger выполняет `DEL` для списка бюджетов этого пользователя. Проверка лимита при записи расхода всегда выполняется в транзакции PostgreSQL.
 
-`REDIS_ADDR=localhost:6379`
+### Проверка кеша
 
-`REDIS_DB=0`
+После входа из раздела «Проверить API» выполните команды в том же окне PowerShell. При двух запросах подряд используйте один аккаунт и один период. Для первого запроса без кеша выберите период, который не запрашивали последние 30 секунд.
 
-`REDIS_PASSWORD=`
+```powershell
+$url = "$base/api/reports/summary?from=2026-12-01&to=2026-12-31&details=true"
+curl.exe -fsS "$url" -H "$auth"
+curl.exe -fsS "$url" -H "$auth"
+docker compose logs ledger | Select-String 'report cache|budgets cache' | Select-Object -Last 4
+```
 
-По умолчанию используется:
+Расширенный отчёт запрашивает и суммы, и бюджеты. При пустом кеше ожидаются `report cache miss` и `budgets cache miss`, затем `report cache hit` и `budgets cache hit`. Измените лимит через лист «Бюджеты» или `POST /api/budgets`. В логе появится `budgets cache invalidated`. Следующий запрос списка даст `miss`, а повторный в течение 20 секунд — `hit`.
 
-`localhost:6379`
-
-и база Redis:
-
-`0`
+```powershell
+curl.exe -fsS "$base/api/budgets" -H "$auth"
+curl.exe -fsS "$base/api/budgets" -H "$auth"
+docker compose logs ledger | Select-String 'budgets cache' | Select-Object -Last 3
+```
 
 ## Ping
 
