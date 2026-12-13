@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"strconv"
 
@@ -20,6 +21,9 @@ func openRedis(ctx context.Context) (*redis.Client, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid REDIS_DB: %w", err)
 		}
+		if parsed < 0 {
+			return nil, fmt.Errorf("invalid REDIS_DB: %d", parsed)
+		}
 
 		dbNumber = parsed
 	}
@@ -36,5 +40,6 @@ func openRedis(ctx context.Context) (*redis.Client, error) {
 		return nil, fmt.Errorf("failed to connect to Redis: %w", err)
 	}
 
+	log.Printf("Redis connected successfully (addr=%s db=%d)", addr, dbNumber)
 	return client, nil
 }

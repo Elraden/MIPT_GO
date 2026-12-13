@@ -18,8 +18,22 @@ services:
 
   redis:
     image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -c
+      - |
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          exec docker-entrypoint.sh redis-server --requirepass "$$REDIS_PASSWORD"
+        fi
+        exec docker-entrypoint.sh redis-server
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test:
+        - CMD-SHELL
+        - |
+          if [ -n "$$REDIS_PASSWORD" ]; then export REDISCLI_AUTH="$$REDIS_PASSWORD"; fi
+          redis-cli ping | grep -qx PONG
       interval: 5s
       timeout: 3s
       retries: 5
@@ -45,6 +59,8 @@ services:
       DATABASE_URL: *dsn
       JWT_SECRET: ${JWT_SECRET:-}
       REDIS_ADDR: ${REDIS_ADDR:-redis:6379}
+      REDIS_DB: "${REDIS_DB:-0}"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       LEDGER_PORT: ${LEDGER_PORT:-50051}
     ports:
       - "127.0.0.1:${LEDGER_PORT:-50051}:${LEDGER_PORT:-50051}"
