@@ -22,9 +22,23 @@ type fakeService struct {
 	reportCalls     int
 	reportFrom      time.Time
 	reportTo        time.Time
+	importItems     []ledger.ImportItem
+	importWorkers   int
+	importSummary   ledger.ImportSummary
+	importErr       error
 }
 
 var _ ledger.Service = (*fakeService)(nil)
+
+func (s *fakeService) ImportTransactions(
+	ctx context.Context,
+	items []ledger.ImportItem,
+	workers int,
+) (ledger.ImportSummary, error) {
+	s.importItems = items
+	s.importWorkers = workers
+	return s.importSummary, s.importErr
+}
 
 func (s *fakeService) SetBudget(
 	ctx context.Context,

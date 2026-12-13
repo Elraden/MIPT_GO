@@ -29,6 +29,7 @@ func main() {
 
 	mux.HandleFunc("/ping", pingHandler)
 	mux.HandleFunc("/api/transactions", apiHandler.TransactionHandler)
+	mux.HandleFunc("/api/transactions/bulk", apiHandler.BulkTransactionsHandler)
 	mux.HandleFunc("/api/budgets", apiHandler.BudgetsHandler)
 	mux.HandleFunc("/api/reports/summary", apiHandler.ReportSummaryHandler)
 

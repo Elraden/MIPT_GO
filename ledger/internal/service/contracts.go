@@ -13,6 +13,7 @@ type BudgetService interface {
 
 type TransactionService interface {
 	AddTransaction(ctx context.Context, tx domain.Transaction) (domain.Transaction, error)
+	ImportTransactions(ctx context.Context, items []ImportItem, workers int) (ImportSummary, error)
 	ListTransactions(ctx context.Context) ([]domain.Transaction, error)
 }
 
