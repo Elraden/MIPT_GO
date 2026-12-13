@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"ledger"
@@ -39,15 +40,7 @@ func (h *Handler) TransactionHandler(w http.ResponseWriter, r *http.Request) {
 
 		tx, err = h.svc.AddTransaction(ctx, tx)
 		if err != nil {
-			switch {
-			case errors.Is(err, ledger.ErrInvalidInput):
-				writeJSONError(w, http.StatusBadRequest, err.Error())
-			case errors.Is(err, ledger.ErrBudgetExceeded):
-				writeJSONError(w, http.StatusConflict, err.Error())
-			default:
-				writeJSONError(w, http.StatusInternalServerError, err.Error())
-			}
-
+			writeServiceError(w, err)
 			return
 		}
 
@@ -58,11 +51,7 @@ func (h *Handler) TransactionHandler(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		transactions, err := h.svc.ListTransactions(ctx)
 		if err != nil {
-			writeJSONError(
-				w,
-				http.StatusInternalServerError,
-				err.Error(),
-			)
+			writeServiceError(w, err)
 			return
 		}
 		responses := make([]TransactionResponse, 0)
@@ -97,12 +86,7 @@ func (h *Handler) BudgetsHandler(w http.ResponseWriter, r *http.Request) {
 		err = h.svc.SetBudget(ctx, budget)
 
 		if err != nil {
-			if errors.Is(err, ledger.ErrInvalidInput) {
-				writeJSONError(w, http.StatusBadRequest, err.Error())
-			} else {
-				writeJSONError(w, http.StatusInternalServerError, err.Error())
-			}
-
+			writeServiceError(w, err)
 			return
 		}
 
@@ -114,11 +98,7 @@ func (h *Handler) BudgetsHandler(w http.ResponseWriter, r *http.Request) {
 		budgets, err := h.svc.ListBudgets(ctx)
 
 		if err != nil {
-			writeJSONError(
-				w,
-				http.StatusInternalServerError,
-				err.Error(),
-			)
+			writeServiceError(w, err)
 			return
 		}
 		responses := make([]BudgetResponse, 0)
@@ -132,6 +112,23 @@ func (h *Handler) BudgetsHandler(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
+	}
+}
+
+func writeTimeout(w http.ResponseWriter) {
+	writeJSONError(w, http.StatusGatewayTimeout, "request timeout")
+}
+
+func writeServiceError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		writeTimeout(w)
+	case errors.Is(err, ledger.ErrInvalidInput):
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, ledger.ErrBudgetExceeded):
+		writeJSONError(w, http.StatusConflict, err.Error())
+	default:
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
 	}
 }
 
@@ -195,11 +192,7 @@ func (h *Handler) ReportSummaryHandler(
 	)
 
 	if err != nil {
-		writeJSONError(
-			w,
-			http.StatusInternalServerError,
-			err.Error(),
-		)
+		writeServiceError(w, err)
 		return
 	}
 

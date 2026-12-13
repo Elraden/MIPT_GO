@@ -7,7 +7,10 @@ import (
 	"ledger"
 	"log"
 	"net/http"
+	"time"
 )
+
+const requestTimeout = 2 * time.Second
 
 func main() {
 	ctx := context.Background()
@@ -24,12 +27,13 @@ func main() {
 	mux := http.NewServeMux()
 	apiHandler := api.NewHandler(svc)
 
-	handler := api.LoggingMiddleware(mux)
-
 	mux.HandleFunc("/ping", pingHandler)
 	mux.HandleFunc("/api/transactions", apiHandler.TransactionHandler)
 	mux.HandleFunc("/api/budgets", apiHandler.BudgetsHandler)
 	mux.HandleFunc("/api/reports/summary", apiHandler.ReportSummaryHandler)
+
+	handler := api.TimeoutMiddleware(mux, requestTimeout)
+	handler = api.LoggingMiddleware(handler)
 
 	log.Println("Gateway started on port 8080")
 	if err := http.ListenAndServe(":8080", handler); err != nil {
