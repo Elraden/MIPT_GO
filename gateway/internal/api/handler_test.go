@@ -1,8 +1,10 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"ledger"
 	"net/http"
 	"net/http/httptest"
@@ -423,6 +425,7 @@ func TestReportSummaryHandler(t *testing.T) {
 		service   *fakeService
 		wantCode  int
 		wantCalls int
+		wantError string
 	}{
 		{
 			name:   "valid report",
@@ -437,18 +440,20 @@ func TestReportSummaryHandler(t *testing.T) {
 			wantCalls: 1,
 		},
 		{
-			name:     "invalid from date",
-			method:   http.MethodGet,
-			query:    "?from=invalid&to=2026-12-31",
-			service:  &fakeService{},
-			wantCode: http.StatusBadRequest,
+			name:      "invalid from date",
+			method:    http.MethodGet,
+			query:     "?from=invalid&to=2026-12-31",
+			wantError: "invalid from date",
+			service:   &fakeService{},
+			wantCode:  http.StatusBadRequest,
 		},
 		{
-			name:     "invalid to date",
-			method:   http.MethodGet,
-			query:    "?from=2026-12-01&to=invalid",
-			service:  &fakeService{},
-			wantCode: http.StatusBadRequest,
+			name:      "invalid to date",
+			method:    http.MethodGet,
+			query:     "?from=2026-12-01&to=invalid",
+			wantError: "invalid to date",
+			service:   &fakeService{},
+			wantCode:  http.StatusBadRequest,
 		},
 		{
 			name:     "missing dates",
@@ -457,11 +462,30 @@ func TestReportSummaryHandler(t *testing.T) {
 			wantCode: http.StatusBadRequest,
 		},
 		{
-			name:     "invalid date range",
-			method:   http.MethodGet,
-			query:    "?from=2026-12-31&to=2026-12-01",
-			service:  &fakeService{},
-			wantCode: http.StatusBadRequest,
+			name:      "invalid date range",
+			method:    http.MethodGet,
+			query:     "?from=2026-12-31&to=2026-12-01",
+			wantError: "from date cannot be after to date",
+			service:   &fakeService{},
+			wantCode:  http.StatusBadRequest,
+		},
+		{
+			name:      "wrapped timeout",
+			method:    http.MethodGet,
+			query:     "?from=2026-12-01&to=2026-12-31",
+			service:   &fakeService{reportErr: fmt.Errorf("query: %w", context.DeadlineExceeded)},
+			wantCode:  http.StatusGatewayTimeout,
+			wantCalls: 1,
+			wantError: "request timeout",
+		},
+		{
+			name:      "cancelled",
+			method:    http.MethodGet,
+			query:     "?from=2026-12-01&to=2026-12-31",
+			service:   &fakeService{reportErr: context.Canceled},
+			wantCode:  http.StatusGatewayTimeout,
+			wantCalls: 1,
+			wantError: "request timeout",
 		},
 		{
 			name:   "service error",
@@ -516,7 +540,7 @@ func TestReportSummaryHandler(t *testing.T) {
 				)
 			}
 
-			assertJSONResponse(t, recorder, "")
+			assertJSONResponse(t, recorder, tt.wantError)
 
 			if tt.wantCode == http.StatusOK {
 				var result []ledger.ReportSummaryItem

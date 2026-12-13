@@ -1,13 +1,128 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"ledger/internal/domain"
+	"log"
 	"reflect"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestReportParallelCategories(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		from := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+		to := from.AddDate(0, 0, 29)
+		want := []domain.ReportSummaryItem{
+			{Category: "Food", Total: 12.34},
+			{Category: "Transport", Total: 78},
+		}
+		repo := &fakeReportRepository{items: want}
+		repo.sum = func(ctx context.Context, category string, start, end time.Time) (float64, error) {
+			if start != from || end != to {
+				t.Error("unexpected date range")
+			}
+			if category == "Food" {
+				time.Sleep(500 * time.Millisecond)
+				return 12.34, nil
+			}
+			time.Sleep(200 * time.Millisecond)
+			return 78, nil
+		}
+		svc := NewLedgerService(nil, nil, nil, repo, &fakeReportCache{})
+		var output bytes.Buffer
+		defer log.SetOutput(log.Writer())
+		log.SetOutput(&output)
+		start := time.Now()
+		got, err := svc.GetReportSummary(t.Context(), from, to)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %v, %v", got, err)
+		}
+		if elapsed := time.Since(start); elapsed != 500*time.Millisecond {
+			t.Errorf("expected parallel calculations, got %v", elapsed)
+		}
+		time.Sleep(time.Second)
+		if strings.Count(output.String(), "report calculation in progress") != 1 ||
+			strings.Count(output.String(), "report heartbeat stopped") != 1 {
+			t.Errorf("unexpected heartbeat log: %s", output.String())
+		}
+	})
+}
+
+func TestReportEmptyRange(t *testing.T) {
+	svc := NewLedgerService(nil, nil, nil, &fakeReportRepository{}, &fakeReportCache{})
+	now := time.Now()
+	items, err := svc.GetReportSummary(t.Context(), now, now)
+	if err != nil || items == nil || len(items) != 0 {
+		t.Fatalf("expected empty list, got %v, %v", items, err)
+	}
+}
+
+func TestReportAlreadyCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cache := &fakeReportCache{found: true}
+	repo := &fakeReportRepository{}
+	svc := NewLedgerService(nil, nil, nil, repo, cache)
+	now := time.Now()
+	items, err := svc.GetReportSummary(ctx, now, now)
+	if !errors.Is(err, context.Canceled) || items != nil || cache.getCalls != 0 || repo.calls != 0 {
+		t.Fatalf("cancelled report: %v, %v, cache=%d, repo=%d", items, err, cache.getCalls, repo.calls)
+	}
+}
+
+func TestReportCancelsWorkers(t *testing.T) {
+	queryErr := errors.New("category query failed")
+	for _, tt := range []struct {
+		name string
+		want error
+	}{
+		{"deadline", context.DeadlineExceeded},
+		{"query failure", queryErr},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+				defer cancel()
+				repo := &fakeReportRepository{items: []domain.ReportSummaryItem{
+					{Category: "Food"}, {Category: "Transport"},
+				}}
+				started := make(chan struct{})
+				stopped := make(chan struct{})
+				repo.sum = func(ctx context.Context, category string, from, to time.Time) (float64, error) {
+					if category == "Food" {
+						close(started)
+						<-ctx.Done()
+						close(stopped)
+						return 0, ctx.Err()
+					}
+					<-started
+					if tt.want == queryErr {
+						return 0, queryErr
+					}
+					<-ctx.Done()
+					return 0, ctx.Err()
+				}
+				cache := &fakeReportCache{}
+				svc := NewLedgerService(nil, nil, nil, repo, cache)
+				now := time.Now()
+				items, err := svc.GetReportSummary(ctx, now, now)
+				if !errors.Is(err, tt.want) || items != nil || cache.setCalls != 0 {
+					t.Fatalf("got %v, %v, cache writes %d", items, err, cache.setCalls)
+				}
+				select {
+				case <-stopped:
+				default:
+					t.Fatal("worker still running")
+				}
+			})
+		})
+	}
+}
 
 func TestGetReportSummary(t *testing.T) {
 	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
