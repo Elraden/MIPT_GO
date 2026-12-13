@@ -2,14 +2,17 @@ package api
 
 import (
 	"context"
-	"ledger"
-	"time"
+
+	pb "gateway/ledger/v1"
+
+	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 type fakeService struct {
-	budgets         []ledger.Budget
-	transactions    []ledger.Transaction
-	report          []ledger.ReportSummaryItem
+	budgets         []*pb.Budget
+	transactions    []*pb.Transaction
+	report          map[string]float64
 	setBudgetErr    error
 	listBudgetsErr  error
 	addTxErr        error
@@ -20,93 +23,58 @@ type fakeService struct {
 	addTxCalls      int
 	listTxCalls     int
 	reportCalls     int
-	reportFrom      time.Time
-	reportTo        time.Time
-	importItems     []ledger.ImportItem
-	importWorkers   int
-	importSummary   ledger.ImportSummary
+	reportFrom      string
+	reportTo        string
+	importItems     []*pb.ImportItem
+	importWorkers   int32
+	importSummary   *pb.ImportSummary
 	importErr       error
 }
 
-var _ ledger.Service = (*fakeService)(nil)
+var _ pb.LedgerServiceClient = (*fakeService)(nil)
 
-func (s *fakeService) ImportTransactions(
-	ctx context.Context,
-	items []ledger.ImportItem,
-	workers int,
-) (ledger.ImportSummary, error) {
-	s.importItems = items
-	s.importWorkers = workers
+func (s *fakeService) ImportTransactions(ctx context.Context, req *pb.ImportTransactionsRequest, opts ...grpc.CallOption) (*pb.ImportSummary, error) {
+	s.importItems = req.Items
+	s.importWorkers = req.Workers
 	return s.importSummary, s.importErr
 }
 
-func (s *fakeService) SetBudget(
-	ctx context.Context,
-	budget ledger.Budget,
-) error {
+func (s *fakeService) SetBudget(ctx context.Context, req *pb.CreateBudgetRequest, opts ...grpc.CallOption) (*pb.Budget, error) {
 	s.setBudgetCalls++
-
 	if s.setBudgetErr != nil {
-		return s.setBudgetErr
+		return nil, s.setBudgetErr
 	}
-
+	budget := &pb.Budget{Category: req.Category, Limit: req.Limit}
 	s.budgets = append(s.budgets, budget)
-
-	return nil
+	return budget, nil
 }
 
-func (s *fakeService) ListBudgets(
-	ctx context.Context,
-) ([]ledger.Budget, error) {
+func (s *fakeService) ListBudgets(ctx context.Context, req *emptypb.Empty, opts ...grpc.CallOption) (*pb.ListBudgetsResponse, error) {
 	s.listBudgetCalls++
-
-	if s.listBudgetsErr != nil {
-		return nil, s.listBudgetsErr
-	}
-
-	return s.budgets, nil
+	return &pb.ListBudgetsResponse{Budgets: s.budgets}, s.listBudgetsErr
 }
 
-func (s *fakeService) AddTransaction(
-	ctx context.Context,
-	tx ledger.Transaction,
-) (ledger.Transaction, error) {
+func (s *fakeService) AddTransaction(ctx context.Context, req *pb.CreateTransactionRequest, opts ...grpc.CallOption) (*pb.Transaction, error) {
 	s.addTxCalls++
-
 	if s.addTxErr != nil {
-		return ledger.Transaction{}, s.addTxErr
+		return nil, s.addTxErr
 	}
-
-	tx.ID = len(s.transactions) + 1
+	tx := &pb.Transaction{
+		Id: int64(len(s.transactions) + 1), Amount: req.Amount, Category: req.Category,
+		Description: req.Description, Date: req.Date,
+	}
 	s.transactions = append(s.transactions, tx)
-
 	return tx, nil
 }
 
-func (s *fakeService) ListTransactions(
-	ctx context.Context,
-) ([]ledger.Transaction, error) {
+func (s *fakeService) ListTransactions(ctx context.Context, req *emptypb.Empty, opts ...grpc.CallOption) (*pb.ListTransactionsResponse, error) {
 	s.listTxCalls++
-
-	if s.listTxErr != nil {
-		return nil, s.listTxErr
-	}
-
-	return s.transactions, nil
+	return &pb.ListTransactionsResponse{Transactions: s.transactions}, s.listTxErr
 }
 
-func (s *fakeService) GetReportSummary(
-	ctx context.Context,
-	from time.Time,
-	to time.Time,
-) ([]ledger.ReportSummaryItem, error) {
+func (s *fakeService) GetReportSummary(ctx context.Context, req *pb.ReportSummaryRequest, opts ...grpc.CallOption) (*pb.ReportSummaryResponse, error) {
 	s.reportCalls++
-	s.reportFrom = from
-	s.reportTo = to
-
-	if s.reportErr != nil {
-		return nil, s.reportErr
-	}
-
-	return s.report, nil
+	s.reportFrom = req.From
+	s.reportTo = req.To
+	return &pb.ReportSummaryResponse{Totals: s.report}, s.reportErr
 }

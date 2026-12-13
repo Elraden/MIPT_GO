@@ -3,7 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"ledger"
+	pb "gateway/ledger/v1"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,10 +18,10 @@ func TestBulkTransactionsHandler(t *testing.T) {
 		null,
 		{"amount":2,"category":"Transport","date":"2026-11-03"}
 	]`
-	svc := &fakeService{importSummary: ledger.ImportSummary{
+	svc := &fakeService{importSummary: &pb.ImportSummary{
 		Accepted: 2,
 		Rejected: 3,
-		Errors: []ledger.ImportError{
+		Errors: []*pb.ImportError{
 			{Index: 1, Error: "invalid date: expected YYYY-MM-DD"},
 			{Index: 2, Error: "invalid transaction"},
 			{Index: 3, Error: "invalid transaction"},
@@ -36,13 +36,11 @@ func TestBulkTransactionsHandler(t *testing.T) {
 	assertJSONResponse(t, rec, "")
 	first := svc.importItems[0].Transaction
 	if first.Amount != 3.5 || first.Category != "Food" || first.Description != "Lunch" ||
-		first.Date.Format("2006-01-02") != "2026-11-02" || svc.importItems[4].Transaction.Category != "Transport" {
+		first.Date != "2026-11-02" || svc.importItems[4].Transaction.Category != "Transport" {
 		t.Fatalf("unexpected transactions: %+v", svc.importItems)
 	}
-	for _, issue := range svc.importSummary.Errors {
-		if err := svc.importItems[issue.Index].Err; err == nil || err.Error() != issue.Error {
-			t.Errorf("item %d: %v", issue.Index, err)
-		}
+	if svc.importItems[1].Transaction.Date != "bad" || svc.importItems[2].Transaction != nil || svc.importItems[3].Transaction != nil {
+		t.Fatalf("invalid rows lost their positions: %v", svc.importItems)
 	}
 	var response struct {
 		Accepted int
@@ -91,7 +89,7 @@ func TestBulkRequestValidation(t *testing.T) {
 
 func TestBulkDefaultWorkersAndTimeout(t *testing.T) {
 	for _, err := range []error{nil, context.DeadlineExceeded, context.Canceled} {
-		svc := &fakeService{importErr: err, importSummary: ledger.ImportSummary{Errors: []ledger.ImportError{}}}
+		svc := &fakeService{importErr: err, importSummary: &pb.ImportSummary{Errors: []*pb.ImportError{}}}
 		req := httptest.NewRequest(http.MethodPost, "/api/transactions/bulk", strings.NewReader("[]"))
 		rec := httptest.NewRecorder()
 		NewHandler(svc).BulkTransactionsHandler(rec, req)

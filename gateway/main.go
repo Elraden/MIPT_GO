@@ -2,51 +2,63 @@ package main
 
 import (
 	"context"
-	"fmt"
-	"gateway/internal/api"
-	"ledger"
 	"log"
 	"net/http"
+	"os"
 	"time"
+
+	"gateway/internal/api"
+	pb "gateway/ledger/v1"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
 
-const requestTimeout = 2 * time.Second
-
 func main() {
-	ctx := context.Background()
-
-	svc, cleanup, err := ledger.NewService(ctx)
-	if err != nil {
-		log.Fatalf("failed to initialize service: %v", err)
+	addr := os.Getenv("LEDGER_ADDR")
+	if addr == "" {
+		addr = "localhost:50051"
+	}
+	timeout := 2 * time.Second
+	if value := os.Getenv("REQUEST_TIMEOUT"); value != "" {
+		d, err := time.ParseDuration(value)
+		if err != nil || d <= 0 {
+			log.Fatalf("invalid REQUEST_TIMEOUT: %q", value)
+		}
+		timeout = d
 	}
 
-	defer cleanup()
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		log.Fatalf("failed to create Ledger client: %v", err)
+	}
+	defer conn.Close()
 
-	log.Println("Ledger service initialized successfully")
+	health := healthpb.NewHealthClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	check, err := health.Check(ctx, &healthpb.HealthCheckRequest{}, grpc.WaitForReady(true))
+	cancel()
+	if err != nil {
+		log.Fatalf("failed to connect to Ledger at %s: %v", addr, err)
+	}
+	if check.Status != healthpb.HealthCheckResponse_SERVING {
+		log.Fatalf("Ledger at %s is %s", addr, check.Status)
+	}
+	log.Printf("Connected to Ledger at %s", addr)
 
 	mux := http.NewServeMux()
-	apiHandler := api.NewHandler(svc)
-
-	mux.HandleFunc("/ping", pingHandler)
+	apiHandler := api.NewHandler(pb.NewLedgerServiceClient(conn))
+	mux.HandleFunc("/ping", api.PingHandler(health))
 	mux.HandleFunc("/api/transactions", apiHandler.TransactionHandler)
 	mux.HandleFunc("/api/transactions/bulk", apiHandler.BulkTransactionsHandler)
 	mux.HandleFunc("/api/budgets", apiHandler.BudgetsHandler)
 	mux.HandleFunc("/api/reports/summary", apiHandler.ReportSummaryHandler)
 
-	handler := api.TimeoutMiddleware(mux, requestTimeout)
+	handler := api.TimeoutMiddleware(mux, timeout)
 	handler = api.LoggingMiddleware(handler)
-
 	log.Println("Gateway started on port 8080")
 	if err := http.ListenAndServe(":8080", handler); err != nil {
-		fmt.Println("Ошибка запуска сервера:", err)
+		log.Fatalf("Gateway stopped: %v", err)
 	}
-}
-
-func pingHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-
-	fmt.Fprint(w, "pong")
 }

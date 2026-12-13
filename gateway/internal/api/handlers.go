@@ -4,18 +4,44 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"ledger"
+	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
+
+	pb "gateway/ledger/v1"
+
+	"google.golang.org/grpc/codes"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
 type Handler struct {
-	svc ledger.Service
+	client pb.LedgerServiceClient
 }
 
-func NewHandler(svc ledger.Service) *Handler {
-	return &Handler{
-		svc: svc,
+func NewHandler(client pb.LedgerServiceClient) *Handler {
+	return &Handler{client: client}
+}
+
+func PingHandler(health healthpb.HealthClient) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		check, err := health.Check(r.Context(), &healthpb.HealthCheckRequest{})
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		if check.Status != healthpb.HealthCheckResponse_SERVING {
+			writeJSONError(w, http.StatusInternalServerError, "Ledger unavailable")
+			return
+		}
+		fmt.Fprint(w, "pong")
 	}
 }
 
@@ -32,13 +58,12 @@ func (h *Handler) TransactionHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		tx, err := CreateTransaction(req)
-		if err != nil {
+		if _, err := time.Parse(time.DateOnly, req.Date); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
 
-		tx, err = h.svc.AddTransaction(ctx, tx)
+		tx, err := h.client.AddTransaction(ctx, CreateTransaction(req))
 		if err != nil {
 			writeServiceError(w, err)
 			return
@@ -49,13 +74,13 @@ func (h *Handler) TransactionHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(response)
 	case http.MethodGet:
-		transactions, err := h.svc.ListTransactions(ctx)
+		list, err := h.client.ListTransactions(ctx, &emptypb.Empty{})
 		if err != nil {
 			writeServiceError(w, err)
 			return
 		}
 		responses := make([]TransactionResponse, 0)
-		for _, tx := range transactions {
+		for _, tx := range list.Transactions {
 			response := ToTransactionResponse(tx)
 			responses = append(responses, response)
 		}
@@ -81,10 +106,7 @@ func (h *Handler) BudgetsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		budget := CreateBudget(req)
-
-		err = h.svc.SetBudget(ctx, budget)
-
+		budget, err := h.client.SetBudget(ctx, CreateBudget(req))
 		if err != nil {
 			writeServiceError(w, err)
 			return
@@ -95,14 +117,14 @@ func (h *Handler) BudgetsHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(response)
 	case http.MethodGet:
-		budgets, err := h.svc.ListBudgets(ctx)
+		list, err := h.client.ListBudgets(ctx, &emptypb.Empty{})
 
 		if err != nil {
 			writeServiceError(w, err)
 			return
 		}
 		responses := make([]BudgetResponse, 0)
-		for _, budget := range budgets {
+		for _, budget := range list.Budgets {
 			response := ToBudgetResponse(budget)
 			responses = append(responses, response)
 		}
@@ -120,15 +142,20 @@ func writeTimeout(w http.ResponseWriter) {
 }
 
 func writeServiceError(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		writeTimeout(w)
-	case errors.Is(err, ledger.ErrInvalidInput):
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, ledger.ErrBudgetExceeded):
-		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	st := status.Convert(err)
+	switch st.Code() {
+	case codes.DeadlineExceeded, codes.Canceled:
+		writeTimeout(w)
+	case codes.InvalidArgument:
+		writeJSONError(w, http.StatusBadRequest, st.Message())
+	case codes.FailedPrecondition, codes.Aborted:
+		writeJSONError(w, http.StatusConflict, st.Message())
 	default:
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, http.StatusInternalServerError, "internal server error")
 	}
 }
 
@@ -185,11 +212,9 @@ func (h *Handler) ReportSummaryHandler(
 		return
 	}
 
-	result, err := h.svc.GetReportSummary(
-		r.Context(),
-		from,
-		to,
-	)
+	report, err := h.client.GetReportSummary(r.Context(), &pb.ReportSummaryRequest{
+		From: fromString, To: toString,
+	})
 
 	if err != nil {
 		writeServiceError(w, err)
@@ -203,5 +228,9 @@ func (h *Handler) ReportSummaryHandler(
 
 	w.WriteHeader(http.StatusOK)
 
+	result := make([]ReportSummaryItem, 0, len(report.Totals))
+	for _, category := range slices.Sorted(maps.Keys(report.Totals)) {
+		result = append(result, ReportSummaryItem{Category: category, Total: report.Totals[category]})
+	}
 	json.NewEncoder(w).Encode(result)
 }

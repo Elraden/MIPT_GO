@@ -5,12 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"ledger"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
+
+	pb "gateway/ledger/v1"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/status"
 )
 
 func assertJSONResponse(t *testing.T, rec *httptest.ResponseRecorder, wantError string) {
@@ -81,7 +86,7 @@ func TestTransactionHandler(t *testing.T) {
 			method: http.MethodPost,
 			body:   validBody,
 			service: &fakeService{
-				addTxErr: ledger.Transaction{}.Validate(),
+				addTxErr: status.Error(codes.InvalidArgument, "amount must be > 0"),
 			},
 			wantError: "amount must be > 0",
 			wantCode:  http.StatusBadRequest,
@@ -92,7 +97,7 @@ func TestTransactionHandler(t *testing.T) {
 			method: http.MethodPost,
 			body:   validBody,
 			service: &fakeService{
-				addTxErr: ledger.ErrBudgetExceeded,
+				addTxErr: status.Error(codes.FailedPrecondition, "budget exceeded"),
 			},
 			wantError: "budget exceeded",
 			wantCode:  http.StatusConflict,
@@ -193,7 +198,7 @@ func TestTransactionHandler(t *testing.T) {
 
 				saved := tt.service.transactions[0]
 
-				if saved.ID == 0 ||
+				if saved.Id == 0 ||
 					saved.Amount != 1000 ||
 					saved.Category != "Food" {
 					t.Errorf("unexpected transaction: %v", saved)
@@ -205,15 +210,13 @@ func TestTransactionHandler(t *testing.T) {
 
 func TestListTransactionsHandler(t *testing.T) {
 	svc := &fakeService{
-		transactions: []ledger.Transaction{
+		transactions: []*pb.Transaction{
 			{
-				ID:          1,
+				Id:          1,
 				Amount:      1000,
 				Category:    "Food",
 				Description: "Test transaction",
-				Date: time.Date(
-					2026, 12, 1, 0, 0, 0, 0, time.UTC,
-				),
+				Date:        "2026-12-01",
 			},
 		},
 	}
@@ -290,7 +293,7 @@ func TestBudgetsHandler(t *testing.T) {
 			method: http.MethodPost,
 			body:   validBody,
 			service: &fakeService{
-				setBudgetErr: ledger.Budget{}.Validate(),
+				setBudgetErr: status.Error(codes.InvalidArgument, "budget limit must be > 0"),
 			},
 			wantError: "budget limit must be > 0",
 			wantCode:  http.StatusBadRequest,
@@ -371,7 +374,7 @@ func TestBudgetsHandler(t *testing.T) {
 
 func TestListBudgetsHandler(t *testing.T) {
 	svc := &fakeService{
-		budgets: []ledger.Budget{
+		budgets: []*pb.Budget{
 			{
 				Category: "Food",
 				Limit:    5000,
@@ -432,9 +435,7 @@ func TestReportSummaryHandler(t *testing.T) {
 			method: http.MethodGet,
 			query:  "?from=2026-12-01&to=2026-12-31",
 			service: &fakeService{
-				report: []ledger.ReportSummaryItem{
-					{Category: "Food", Total: 5000},
-				},
+				report: map[string]float64{"Food": 5000},
 			},
 			wantCode:  http.StatusOK,
 			wantCalls: 1,
@@ -543,7 +544,7 @@ func TestReportSummaryHandler(t *testing.T) {
 			assertJSONResponse(t, recorder, tt.wantError)
 
 			if tt.wantCode == http.StatusOK {
-				var result []ledger.ReportSummaryItem
+				var result []ReportSummaryItem
 
 				if err := json.Unmarshal(
 					recorder.Body.Bytes(),
@@ -564,12 +565,12 @@ func TestReportSummaryHandler(t *testing.T) {
 					t.Errorf("unexpected report: %v", result)
 				}
 
-				if tt.service.reportFrom.Format("2006-01-02") !=
+				if tt.service.reportFrom !=
 					"2026-12-01" {
 					t.Error("unexpected from date")
 				}
 
-				if tt.service.reportTo.Format("2006-01-02") !=
+				if tt.service.reportTo !=
 					"2026-12-31" {
 					t.Error("unexpected to date")
 				}
@@ -589,7 +590,7 @@ func TestListHandlersServiceError(t *testing.T) {
 			name: "transactions service error",
 			path: "/api/transactions",
 			service: &fakeService{
-				listTxErr: errors.New("service error"),
+				listTxErr: status.Error(codes.Unavailable, "transport is closing"),
 			},
 			handler: func(h *Handler) http.HandlerFunc {
 				return h.TransactionHandler
@@ -599,7 +600,7 @@ func TestListHandlersServiceError(t *testing.T) {
 			name: "budgets service error",
 			path: "/api/budgets",
 			service: &fakeService{
-				listBudgetsErr: errors.New("service error"),
+				listBudgetsErr: status.Error(codes.Internal, "database unavailable"),
 			},
 			handler: func(h *Handler) http.HandlerFunc {
 				return h.BudgetsHandler
@@ -622,7 +623,7 @@ func TestListHandlersServiceError(t *testing.T) {
 			recorder := httptest.NewRecorder()
 
 			tt.handler(handler)(recorder, req)
-			assertJSONResponse(t, recorder, "service error")
+			assertJSONResponse(t, recorder, "internal server error")
 
 			if recorder.Code != http.StatusInternalServerError {
 				t.Errorf(
@@ -630,6 +631,77 @@ func TestListHandlersServiceError(t *testing.T) {
 					recorder.Code,
 				)
 			}
+		})
+	}
+}
+
+type fakeHealthClient struct {
+	healthpb.HealthClient
+	state healthpb.HealthCheckResponse_ServingStatus
+	err   error
+}
+
+func (c fakeHealthClient) Check(ctx context.Context, req *healthpb.HealthCheckRequest, opts ...grpc.CallOption) (*healthpb.HealthCheckResponse, error) {
+	return &healthpb.HealthCheckResponse{Status: c.state}, c.err
+}
+
+func TestPing(t *testing.T) {
+	for _, tt := range []struct {
+		method string
+		client fakeHealthClient
+		code   int
+	}{
+		{http.MethodGet, fakeHealthClient{state: healthpb.HealthCheckResponse_SERVING}, 200},
+		{http.MethodGet, fakeHealthClient{state: healthpb.HealthCheckResponse_NOT_SERVING}, 500},
+		{http.MethodGet, fakeHealthClient{err: status.Error(codes.DeadlineExceeded, "deadline")}, 504},
+		{http.MethodPost, fakeHealthClient{}, 405},
+	} {
+		rec := httptest.NewRecorder()
+		PingHandler(tt.client)(rec, httptest.NewRequest(tt.method, "/ping", nil))
+		if rec.Code != tt.code || (tt.code == 200 && rec.Body.String() != "pong") {
+			t.Errorf("unexpected ping: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestReportJSON(t *testing.T) {
+	for _, tt := range []struct {
+		totals map[string]float64
+		want   string
+	}{
+		{nil, "[]"},
+		{map[string]float64{"Transport": 0, "Food": 10.25}, `[{"category":"Food","total":10.25},{"category":"Transport","total":0}]`},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/reports/summary?from=2026-11-01&to=2026-11-30", nil)
+		NewHandler(&fakeService{report: tt.totals}).ReportSummaryHandler(rec, req)
+		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != tt.want {
+			t.Errorf("unexpected report: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestGRPCStatusMapping(t *testing.T) {
+	for _, tt := range []struct {
+		code       codes.Code
+		httpStatus int
+		message    string
+	}{
+		{codes.InvalidArgument, 400, "bad input"},
+		{codes.FailedPrecondition, 409, "budget exceeded"},
+		{codes.Aborted, 409, "budget exceeded"},
+		{codes.DeadlineExceeded, 504, "request timeout"},
+		{codes.Canceled, 504, "request timeout"},
+		{codes.Internal, 500, "internal server error"},
+		{codes.Unavailable, 500, "internal server error"},
+	} {
+		t.Run(tt.code.String(), func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			writeServiceError(rec, status.Error(tt.code, tt.message))
+			if rec.Code != tt.httpStatus {
+				t.Fatalf("got %d, want %d", rec.Code, tt.httpStatus)
+			}
+			assertJSONResponse(t, rec, tt.message)
 		})
 	}
 }

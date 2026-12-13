@@ -1,9 +1,6 @@
 package api
 
-import (
-	"ledger"
-	"time"
-)
+import pb "gateway/ledger/v1"
 
 type CreateTransactionRequest struct {
 	Amount      float64 `json:"amount"`
@@ -31,38 +28,30 @@ type BudgetResponse struct {
 	Period   string  `json:"period"`
 }
 
-func CreateTransaction(req CreateTransactionRequest) (ledger.Transaction, error) {
-	date, err := time.Parse("2006-01-02", req.Date)
-	if err != nil {
-		return ledger.Transaction{}, err
+func CreateTransaction(req CreateTransactionRequest) *pb.CreateTransactionRequest {
+	return &pb.CreateTransactionRequest{
+		Amount: req.Amount, Category: req.Category, Description: req.Description, Date: req.Date,
 	}
-	tx := ledger.Transaction{
-		Amount:      req.Amount,
-		Category:    req.Category,
-		Description: req.Description,
-		Date:        date,
-	}
-	return tx, nil
 }
 
-func ToTransactionResponse(tx ledger.Transaction) TransactionResponse {
+func ToTransactionResponse(tx *pb.Transaction) TransactionResponse {
 	return TransactionResponse{
-		ID:          tx.ID,
+		ID:          int(tx.Id),
 		Amount:      tx.Amount,
 		Category:    tx.Category,
 		Description: tx.Description,
-		Date:        tx.Date.Format("2006-01-02"),
+		Date:        tx.Date,
 	}
 }
 
-func CreateBudget(req CreateBudgetRequest) ledger.Budget {
-	return ledger.Budget{
+func CreateBudget(req CreateBudgetRequest) *pb.CreateBudgetRequest {
+	return &pb.CreateBudgetRequest{
 		Category: req.Category,
 		Limit:    req.Limit,
 	}
 }
 
-func ToBudgetResponse(b ledger.Budget) BudgetResponse {
+func ToBudgetResponse(b *pb.Budget) BudgetResponse {
 	return BudgetResponse{
 		Category: b.Category,
 		Limit:    b.Limit,
@@ -71,5 +60,21 @@ func ToBudgetResponse(b ledger.Budget) BudgetResponse {
 }
 
 type ErrorResponse struct {
+	Error string `json:"error"`
+}
+
+type ReportSummaryItem struct {
+	Category string  `json:"category"`
+	Total    float64 `json:"total"`
+}
+
+type ImportSummary struct {
+	Accepted int64         `json:"accepted"`
+	Rejected int64         `json:"rejected"`
+	Errors   []ImportError `json:"errors"`
+}
+
+type ImportError struct {
+	Index int    `json:"index"`
 	Error string `json:"error"`
 }

@@ -5,30 +5,40 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"ledger"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	pb "gateway/ledger/v1"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/types/known/emptypb"
 )
 
-func TestBulkIntegration(t *testing.T) {
-	dsn := os.Getenv("LEDGER_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("set LEDGER_TEST_DATABASE_URL to use a migrated test database")
+func testClient(t *testing.T) pb.LedgerServiceClient {
+	t.Helper()
+	addr := os.Getenv("LEDGER_TEST_ADDR")
+	if addr == "" {
+		t.Skip("set LEDGER_TEST_ADDR to use a running test Ledger")
 	}
-	t.Setenv("DATABASE_URL", dsn)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	svc, cleanup, err := ledger.NewService(ctx)
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cleanup()
+	t.Cleanup(func() { conn.Close() })
+	return pb.NewLedgerServiceClient(conn)
+}
+
+func TestBulkIntegration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	svc := testClient(t)
 	category := "bulk-" + rand.Text()
-	if err := svc.SetBudget(ctx, ledger.Budget{Category: category, Limit: 0.30}); err != nil {
+	if _, err := svc.SetBudget(ctx, &pb.CreateBudgetRequest{Category: category, Limit: 0.30}); err != nil {
 		t.Fatal(err)
 	}
 	row := fmt.Sprintf(`{"category":%q,"amount":0.10,"date":"2026-11-02"}`, category)
@@ -36,7 +46,7 @@ func TestBulkIntegration(t *testing.T) {
 	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/transactions/bulk?workers=8", strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	NewHandler(svc).BulkTransactionsHandler(rec, req)
-	var summary ledger.ImportSummary
+	var summary ImportSummary
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &summary) != nil ||
 		summary.Accepted != 3 || summary.Rejected != 6 || len(summary.Errors) != 6 {
 		t.Fatalf("unexpected bulk response: %d %s", rec.Code, rec.Body.String())
@@ -51,12 +61,12 @@ func TestBulkIntegration(t *testing.T) {
 	if last != 8 || summary.Errors[5].Error != "invalid date: expected YYYY-MM-DD" {
 		t.Fatalf("unexpected date error: %+v", summary.Errors[5])
 	}
-	saved, err := svc.ListTransactions(ctx)
+	saved, err := svc.ListTransactions(ctx, &emptypb.Empty{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	count := 0
-	for _, tx := range saved {
+	for _, tx := range saved.Transactions {
 		if tx.Category == category {
 			count++
 		}
@@ -67,22 +77,12 @@ func TestBulkIntegration(t *testing.T) {
 }
 
 func TestBudgetIntegration(t *testing.T) {
-	dsn := os.Getenv("LEDGER_TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("set LEDGER_TEST_DATABASE_URL to use a migrated test database")
-	}
-	t.Setenv("DATABASE_URL", dsn)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
 	var handlers [2]*Handler
 	for i := range handlers {
-		svc, cleanup, err := ledger.NewService(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(cleanup)
-		handlers[i] = NewHandler(svc)
+		handlers[i] = NewHandler(testClient(t))
 	}
 
 	request := func(handler http.HandlerFunc, path, body string) *httptest.ResponseRecorder {
