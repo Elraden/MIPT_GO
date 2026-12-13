@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -9,9 +10,17 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-var db *sql.DB
+func getEnv(key string, defaultValue string) string {
+	value := os.Getenv(key)
 
-func InitDB() error {
+	if value == "" {
+		return defaultValue
+	}
+
+	return value
+}
+
+func openDB(ctx context.Context) (*sql.DB, error) {
 	dsn := os.Getenv("DATABASE_URL")
 
 	if dsn == "" {
@@ -31,38 +40,19 @@ func InitDB() error {
 		)
 	}
 
-	var err error
-
-	db, err = sql.Open("pgx", dsn)
+	db, err := sql.Open("pgx", dsn)
 	if err != nil {
-		return fmt.Errorf("failed to open database: %w", err)
+		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
 
 	db.SetMaxOpenConns(10)
 	db.SetMaxIdleConns(5)
 	db.SetConnMaxLifetime(30 * time.Minute)
 
-	if err := db.Ping(); err != nil {
-		return fmt.Errorf("failed to connect to database: %w", err)
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
 
-	return nil
-}
-
-func CloseDB() error {
-	if db == nil {
-		return nil
-	}
-
-	return db.Close()
-}
-
-func getEnv(key string, defaultValue string) string {
-	value := os.Getenv(key)
-
-	if value == "" {
-		return defaultValue
-	}
-
-	return value
+	return db, nil
 }

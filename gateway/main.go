@@ -12,28 +12,26 @@ import (
 func main() {
 	ctx := context.Background()
 
-	if err := ledger.InitDB(); err != nil {
-		log.Fatal("Database initialization failed:", err)
+	svc, cleanup, err := ledger.NewService(ctx)
+	if err != nil {
+		log.Fatalf("failed to initialize service: %v", err)
 	}
-	defer ledger.CloseDB()
 
-	log.Println("Connected to PostgreSQL")
+	defer cleanup()
 
-	if err := ledger.InitRedis(ctx); err != nil {
-		log.Fatal("Redis initialization failed:", err)
-	}
-	defer ledger.CloseRedis()
-
-	log.Println("Connected to Redis")
+	log.Println("Ledger service initialized successfully")
 
 	mux := http.NewServeMux()
+	apiHandler := api.NewHandler(svc)
 
 	handler := api.LoggingMiddleware(mux)
 
 	mux.HandleFunc("/ping", pingHandler)
-	mux.HandleFunc("/api/transactions", api.TransactionHandler)
-	mux.HandleFunc("/api/budgets", api.BudgetsHandler)
-	mux.HandleFunc("/api/reports/summary", api.ReportSummaryHandler)
+	mux.HandleFunc("/api/transactions", apiHandler.TransactionHandler)
+	mux.HandleFunc("/api/budgets", apiHandler.BudgetsHandler)
+	mux.HandleFunc("/api/reports/summary", apiHandler.ReportSummaryHandler)
+
+	log.Println("Gateway started on port 8080")
 	if err := http.ListenAndServe(":8080", handler); err != nil {
 		fmt.Println("Ошибка запуска сервера:", err)
 	}

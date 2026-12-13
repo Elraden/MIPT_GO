@@ -9,9 +9,7 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-var redisClient *redis.Client
-
-func InitRedis(ctx context.Context) error {
+func openRedis(ctx context.Context) (*redis.Client, error) {
 	addr := getEnv("REDIS_ADDR", "localhost:6379")
 	password := os.Getenv("REDIS_PASSWORD")
 
@@ -20,29 +18,22 @@ func InitRedis(ctx context.Context) error {
 	if value := os.Getenv("REDIS_DB"); value != "" {
 		parsed, err := strconv.Atoi(value)
 		if err != nil {
-			return fmt.Errorf("invalid REDIS_DB: %w", err)
+			return nil, fmt.Errorf("invalid REDIS_DB: %w", err)
 		}
 
 		dbNumber = parsed
 	}
 
-	redisClient = redis.NewClient(&redis.Options{
+	client := redis.NewClient(&redis.Options{
 		Addr:     addr,
 		Password: password,
 		DB:       dbNumber,
 	})
 
-	if err := redisClient.Ping(ctx).Err(); err != nil {
-		return fmt.Errorf("failed to connect to Redis: %w", err)
+	if err := client.Ping(ctx).Err(); err != nil {
+		client.Close()
+		return nil, fmt.Errorf("failed to connect to Redis: %w", err)
 	}
 
-	return nil
-}
-
-func CloseRedis() error {
-	if redisClient == nil {
-		return nil
-	}
-
-	return redisClient.Close()
+	return client, nil
 }

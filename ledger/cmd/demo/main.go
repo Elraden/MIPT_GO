@@ -2,14 +2,23 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"ledger"
+	"log"
 	"os"
 	"time"
 )
 
 func main() {
-	fmt.Println("Ledger service started")
+	ctx := context.Background()
+
+	svc, cleanup, err := ledger.NewService(ctx)
+	if err != nil {
+		log.Fatalf("failed to initialize service: %v", err)
+	}
+
+	defer cleanup()
 
 	file, err := os.Open("budgets.json")
 	if err != nil {
@@ -19,13 +28,19 @@ func main() {
 	defer file.Close()
 
 	reader := bufio.NewReader(file)
-	err = ledger.LoadBudgets(reader)
+	err = ledger.LoadBudgets(ctx, reader, svc)
 	if err != nil {
 		fmt.Println("Error:", err)
 		return
 	}
 
-	budgetList := ledger.ListBudgets()
+	budgetList, err := svc.ListBudgets(ctx)
+
+	if err != nil {
+		fmt.Println("Failed to load budgets:", err)
+		return
+	}
+
 	for _, budget := range budgetList {
 		fmt.Printf("%s | %.2f | %s\n",
 			budget.Category,
@@ -60,7 +75,7 @@ func main() {
 		Limit:    40000,
 	}
 
-	if err := ledger.SetBudget(educationBudget); err != nil {
+	if err := svc.SetBudget(ctx, educationBudget); err != nil {
 		fmt.Println("Error:", err)
 		return
 	}
@@ -71,27 +86,31 @@ func main() {
 		Date:        time.Now(),
 	}
 
-	err = ledger.AddTransaction(tx1)
+	_, err = svc.AddTransaction(ctx, tx1)
 	if err != nil {
 		fmt.Println("Error:", err)
 	}
 
-	err = ledger.AddTransaction(tx2)
+	_, err = svc.AddTransaction(ctx, tx2)
 	if err != nil {
 		fmt.Println("Error:", err)
 	}
 
-	err = ledger.AddTransaction(tx3)
+	_, err = svc.AddTransaction(ctx, tx3)
 	if err != nil {
 		fmt.Println("Error:", err)
 	}
 
-	err = ledger.AddTransaction(tx4)
+	_, err = svc.AddTransaction(ctx, tx4)
 	if err != nil {
 		fmt.Println("Error:", err)
 	}
 
-	transactionList := ledger.ListTransactions()
+	transactionList, err := svc.ListTransactions(ctx)
+	if err != nil {
+		fmt.Println("Failed to load transactions:", err)
+		return
+	}
 
 	for _, tx := range transactionList {
 		fmt.Printf("%d | %.2f | %s | %s | %v\n",

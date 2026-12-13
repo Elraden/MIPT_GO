@@ -2,12 +2,25 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"ledger"
 	"net/http"
 	"time"
 )
 
-func TransactionHandler(w http.ResponseWriter, r *http.Request) {
+type Handler struct {
+	svc ledger.Service
+}
+
+func NewHandler(svc ledger.Service) *Handler {
+	return &Handler{
+		svc: svc,
+	}
+}
+
+func (h *Handler) TransactionHandler(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
 	switch r.Method {
 	case http.MethodPost:
 		var req CreateTransactionRequest
@@ -24,42 +37,26 @@ func TransactionHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		err = tx.Validate()
+		tx, err = h.svc.AddTransaction(ctx, tx)
 		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-
-		err = ledger.AddTransaction(tx)
-		if err != nil {
-			if err.Error() == "budget exceeded" {
+			switch {
+			case errors.Is(err, ledger.ErrInvalidInput):
+				writeJSONError(w, http.StatusBadRequest, err.Error())
+			case errors.Is(err, ledger.ErrBudgetExceeded):
 				writeJSONError(w, http.StatusConflict, err.Error())
-				return
+			default:
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
 			}
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+
 			return
 		}
 
-		transactions, err := ledger.ListTransactions()
-		if err != nil {
-			writeJSONError(
-				w,
-				http.StatusInternalServerError,
-				err.Error(),
-			)
-			return
-		}
-		if len(transactions) == 0 {
-			writeJSONError(w, http.StatusInternalServerError, "transaction was not saved")
-			return
-		}
-		tx = transactions[0]
 		response := ToTransactionResponse(tx)
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(response)
 	case http.MethodGet:
-		transactions, err := ledger.ListTransactions()
+		transactions, err := h.svc.ListTransactions(ctx)
 		if err != nil {
 			writeJSONError(
 				w,
@@ -82,7 +79,9 @@ func TransactionHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func BudgetsHandler(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) BudgetsHandler(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
 	switch r.Method {
 	case http.MethodPost:
 		var req CreateBudgetRequest
@@ -95,15 +94,15 @@ func BudgetsHandler(w http.ResponseWriter, r *http.Request) {
 
 		budget := CreateBudget(req)
 
-		err = budget.Validate()
-		if err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return
-		}
+		err = h.svc.SetBudget(ctx, budget)
 
-		err = ledger.SetBudget(budget)
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			if errors.Is(err, ledger.ErrInvalidInput) {
+				writeJSONError(w, http.StatusBadRequest, err.Error())
+			} else {
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+			}
+
 			return
 		}
 
@@ -112,7 +111,8 @@ func BudgetsHandler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(response)
 	case http.MethodGet:
-		budgets, err := ledger.ListBudgets()
+		budgets, err := h.svc.ListBudgets(ctx)
+
 		if err != nil {
 			writeJSONError(
 				w,
@@ -143,7 +143,7 @@ func writeJSONError(w http.ResponseWriter, status int, message string) {
 	)
 }
 
-func ReportSummaryHandler(
+func (h *Handler) ReportSummaryHandler(
 	w http.ResponseWriter,
 	r *http.Request,
 ) {
@@ -188,7 +188,7 @@ func ReportSummaryHandler(
 		return
 	}
 
-	result, err := ledger.GetReportSummary(
+	result, err := h.svc.GetReportSummary(
 		r.Context(),
 		from,
 		to,
