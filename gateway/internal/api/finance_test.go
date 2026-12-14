@@ -14,9 +14,13 @@ import (
 )
 
 func TestFinanceIntegration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+
 	base := os.Getenv("GATEWAY_TEST_URL")
 	if base == "" {
-		t.Skip("set GATEWAY_TEST_URL to use an isolated Gateway")
+		t.Fatal("GATEWAY_TEST_URL is required")
 	}
 	client := &http.Client{Timeout: 10 * time.Second}
 	request := func(token, path, body string, want int) []byte {

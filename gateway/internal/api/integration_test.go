@@ -22,9 +22,18 @@ import (
 
 func testClient(t *testing.T) pb.LedgerServiceClient {
 	t.Helper()
+
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+
 	addr := os.Getenv("LEDGER_TEST_ADDR")
-	if addr == "" || os.Getenv("LEDGER_TEST_TOKEN") == "" {
-		t.Skip("set LEDGER_TEST_ADDR and LEDGER_TEST_TOKEN to use a running test Ledger")
+	if addr == "" {
+		t.Fatal("LEDGER_TEST_ADDR is required")
+	}
+
+	if os.Getenv("LEDGER_TEST_TOKEN") == "" {
+		t.Fatal("LEDGER_TEST_TOKEN is required")
 	}
 	conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {

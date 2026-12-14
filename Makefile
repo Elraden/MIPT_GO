@@ -6,13 +6,14 @@ DATABASE_URL ?= postgres://postgres:postgres@localhost:5434/cashapp?sslmode=disa
 MIGRATE_DB ?= compose
 PROTO = proto/ledger/v1/ledger.proto
 GOOSE = goose -dir ledger/migrations postgres "$(DATABASE_URL)"
+TEST_PACKAGES = ./auth/... ./gateway/... ./ledger/...
 
 ifeq ($(OS),Windows_NT)
 EXE = .exe
 PROTO_INCLUDE ?= $(shell powershell -NoProfile -Command "Resolve-Path -Relative (Join-Path $$env:LOCALAPPDATA 'Microsoft/WinGet/Packages/Google.Protobuf_*/include') -ErrorAction SilentlyContinue")
 endif
 
-.PHONY: build test migrate-up migrate-down compose-up compose-down logs proto
+.PHONY: build test test-integration test-all test-race migrate-up migrate-down compose-up compose-down logs proto
 
 build:
 	go build -o bin/auth$(EXE) ./auth
@@ -20,7 +21,17 @@ build:
 	go build -o bin/ledger$(EXE) ./ledger/cmd/ledger
 
 test:
-	go test -coverprofile=cover.out ./auth/... ./gateway/... ./ledger/...
+	go test -short -count=1 -coverprofile=cover.out $(TEST_PACKAGES)
+
+test-integration:
+	go test -v -count=1 -run "Integration$$" ./gateway/internal/api
+	go test -v -count=1 ./ledger/internal/cache/rediscache
+
+test-all:
+	go test -count=1 -coverprofile=cover.out $(TEST_PACKAGES)
+
+test-race:
+	go test -race -short -count=1 $(TEST_PACKAGES)
 
 migrate-up:
 ifeq ($(MIGRATE_DB),compose)
