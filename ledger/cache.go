@@ -6,8 +6,17 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/redis/go-redis/v9"
+)
+
+const (
+	redisPingTimeout  = 300 * time.Millisecond
+	redisDialTimeout  = 100 * time.Millisecond
+	redisReadTimeout  = 50 * time.Millisecond
+	redisWriteTimeout = 50 * time.Millisecond
+	redisPoolTimeout  = 30 * time.Millisecond
 )
 
 func openRedis(ctx context.Context) (*redis.Client, error) {
@@ -33,13 +42,29 @@ func openRedis(ctx context.Context) (*redis.Client, error) {
 		Addr:                  addr,
 		Password:              password,
 		DB:                    dbNumber,
+		DialTimeout:           redisDialTimeout,
+		ReadTimeout:           redisReadTimeout,
+		WriteTimeout:          redisWriteTimeout,
+		PoolTimeout:           redisPoolTimeout,
+		MaxRetries:            -1,
+		DialerRetries:         1,
 	})
 
-	if err := client.Ping(ctx).Err(); err != nil {
+	pingCtx, cancel := context.WithTimeout(ctx, redisPingTimeout)
+	defer cancel()
+
+	err := client.Ping(pingCtx).Err()
+
+	if ctx.Err() != nil {
 		client.Close()
-		return nil, fmt.Errorf("failed to connect to Redis: %w", err)
+		return nil, ctx.Err()
 	}
 
-	log.Printf("Redis connected successfully (addr=%s db=%d)", addr, dbNumber)
+	if err != nil {
+		log.Printf("redis unavailable, continue with Postgres: %v", err)
+	} else {
+		log.Printf("redis connected successfully (addr=%s, db=%d)", addr, dbNumber)
+	}
+
 	return client, nil
 }

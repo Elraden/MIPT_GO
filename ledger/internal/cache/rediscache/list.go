@@ -10,6 +10,8 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+const operationTimeout = 100 * time.Millisecond
+
 type ListCache[T any] struct {
 	client *redis.Client
 }
@@ -22,7 +24,11 @@ func (c *ListCache[T]) Get(
 	ctx context.Context,
 	key string,
 ) ([]T, bool, error) {
-	cached, err := c.client.Get(ctx, key).Bytes()
+
+	cacheCtx, cancel := context.WithTimeout(ctx, operationTimeout)
+	defer cancel()
+
+	cached, err := c.client.Get(cacheCtx, key).Bytes()
 
 	if errors.Is(err, redis.Nil) {
 		return nil, false, nil
@@ -47,12 +53,17 @@ func (c *ListCache[T]) Set(
 	items []T,
 	ttl time.Duration,
 ) error {
+
 	data, err := json.Marshal(items)
 	if err != nil {
 		return fmt.Errorf("failed to encode list: %w", err)
 	}
+
+	cacheCtx, cancel := context.WithTimeout(ctx, operationTimeout)
+	defer cancel()
+
 	if err := c.client.Set(
-		ctx,
+		cacheCtx,
 		key,
 		data,
 		ttl,
