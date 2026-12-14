@@ -21,6 +21,7 @@ Gateway принимает HTTP-запросы от Google Таблиц и др�
 | `LEDGER_DATABASE_URL`                | `postgres://postgres:postgres@db:5432/cashapp?sslmode=disable`        | Compose передаёт этот адрес в `DATABASE_URL` контейнеров Auth и Ledger |
 | `MIGRATE_DB`                         | `compose`                                                             | При значении `external` команда миграции использует уже запущенную БД  |
 | `LEDGER_PORT`                        | `50051`                                                               | Порт gRPC-сервера                                                      |
+| `METRICS_PORT`                       | `9091`                                                                | HTTP-порт метрик Ledger, доступный в Compose на `127.0.0.1`             |
 | `LEDGER_ADDR`                        | `ledger:50051`                                                        | Адрес Ledger для Gateway в сети Compose                                |
 | `AUTH_PORT`                          | `50052`                                                               | Порт gRPC-сервера Auth                                                 |
 | `AUTH_ADDR`                          | `auth:50052`                                                          | Адрес Auth для Gateway в сети Compose                                  |
@@ -85,7 +86,9 @@ docker compose ps
 
 `make migrate-up` запускает PostgreSQL, ждёт статуса `healthy` и применяет миграции Goose. Они создают таблицы пользователей, бюджетов и расходов.
 
-`make compose-up` собирает образы и запускает стенд. Для запуска по шагам после миграций выполните `docker compose up -d auth ledger`, затем `docker compose up -d gateway`. Проверьте логи командой `make logs`. Ledger должен вывести `Ledger gRPC listening on 0.0.0.0:50051`, а Gateway — `Connected to Ledger at ledger:50051`.
+`make compose-up` собирает образы и запускает стенд вместе с Redis. Для запуска по шагам после миграций выполните `docker compose up -d redis auth ledger`, затем `docker compose up -d gateway`. Чтобы проверить работу без кеша, на остановленном стенде после миграций запустите только `docker compose up -d gateway`. Compose запустит PostgreSQL, Auth и Ledger как зависимости Gateway.
+
+Проверьте логи командой `make logs`. При стандартных настройках Ledger выведет `Ledger gRPC listening on 0.0.0.0:50051`, а Gateway — `Connected to Ledger at ledger:50051`.
 
 ### 2. Проверить API
 
@@ -186,7 +189,7 @@ docker compose logs -f tunnel
 
 ## Gateway
 
-Для запуска без Compose подготовьте PostgreSQL, миграции и Redis по инструкциям ниже. Задайте одинаковый `JWT_SECRET` в трёх терминалах и `DATABASE_URL` для Auth и Ledger. Запустите из корня `go run ./auth`, `go run ./ledger/cmd/ledger`, затем `go run ./gateway`. По умолчанию Gateway подключается к Auth на `localhost:50052` и Ledger на `localhost:50051`, слушает `http://localhost:8080`.
+Для запуска без Compose подготовьте PostgreSQL и примените миграции. Для кеширования дополнительно запустите [Redis](#redis). Задайте одинаковый `JWT_SECRET` в трёх терминалах и `DATABASE_URL` для Auth и Ledger. Запустите из корня `go run ./auth`, `go run ./ledger/cmd/ledger`, затем `go run ./gateway`. По умолчанию Gateway подключается к Auth на `localhost:50052` и Ledger на `localhost:50051`, слушает `http://localhost:8080`.
 
 При запуске Gateway ждёт ответа gRPC Health до 15 секунд для каждого сервиса. Запрос `GET /ping` тоже проверяет Ledger и при успехе возвращает `pong`.
 
@@ -216,9 +219,10 @@ Ledger отвечает за:
 - `internal/repository/pg` — работа с PostgreSQL.
 - `internal/service` — бизнес-логика и проверка лимитов через интерфейсы репозиториев.
 - `internal/cache/rediscache` — чтение и запись списков в Redis в формате JSON.
+- `internal/metrics` — сбор метрик кеша и HTTP-обработчик `/metrics`.
 - `factory.go` — создание сервиса и подключение зависимостей.
 - `cmd/ledger` — запуск gRPC-сервера.
-- `cmd/demo` — запись демонстрационных данных в аккаунт из `DEMO_TOKEN`. Для запуска нужны действующий токен без префикса Bearer, `JWT_SECRET`, доступ к БД и Redis.
+- `cmd/demo` — запись демонстрационных данных в аккаунт из `DEMO_TOKEN`. Для запуска нужны действующий токен без префикса Bearer, `JWT_SECRET` и доступ к PostgreSQL.
 - `internal/grpcserver` — передача вызовов в сервис Ledger.
 
 ### Контракт gRPC
@@ -257,7 +261,7 @@ make proto
 
 ## Миграции Goose
 
-Миграции находятся в `ledger/migrations`. Примените их перед первым запуском Auth и Ledger.
+Миграции находятся в `ledger/migrations`. Перед запуском Auth и Ledger примените все доступные миграции. Для версионирования кеша бюджетов нужна колонка `users.budget_version` из [миграции 00004](ledger/migrations/00004_add_budget_version.sql).
 
 ### Применить миграции:
 
@@ -275,16 +279,38 @@ make proto
 
 ## Redis
 
-Ledger подключается через `go-redis/v9` и проверяет соединение командой `PING`. При успешном запуске в логе появляется `Redis connected successfully` с адресом и номером базы. Compose запускает Redis автоматически. Если в `.env` указан `REDIS_PASSWORD`, его используют сервер Redis, проверка готовности и клиент Ledger.
+При запуске Ledger проверяет соединение с Redis командой `PING` через `go-redis/v9`. При успехе в лог попадает `redis connected successfully` с адресом и номером базы. Если Redis недоступен, Ledger пишет `redis unavailable, continue with Postgres` и продолжает работу с PostgreSQL. После восстановления Redis следующие запросы снова используют кеш без перезапуска Ledger.
+
+Если в `.env` указан `REDIS_PASSWORD`, его используют сервер Redis, проверка готовности и клиент Ledger.
 
 Для отдельного запуска Redis без Compose выполните `docker run -p 127.0.0.1:6379:6379 --name cashcraft-redis -d redis:7-alpine`. По умолчанию локальный Ledger использует `REDIS_ADDR=localhost:6379`, `REDIS_DB=0` и пустой пароль.
+
+### Ключи и версии данных
 
 | Данные                   | Ключ                                             | TTL       |
 | ------------------------ | ------------------------------------------------ | --------- |
 | Суммы расходов за период | `report:summary:<user_id>:<version>:<from>:<to>` | 30 секунд |
-| Список бюджетов          | `budgets:all:<user_id>`                          | 20 секунд |
+| Список бюджетов          | `budgets:all:<user_id>:<version>`                | 20 секунд |
 
-Идентификатор пользователя берётся из проверенного JWT. При первом чтении Ledger получает данные из PostgreSQL и сохраняет JSON в Redis. Повторный запрос с тем же ключом использует кеш. После успешного изменения лимита Ledger выполняет `DEL` для списка бюджетов этого пользователя. Проверка лимита при записи расхода всегда выполняется в транзакции PostgreSQL.
+Ledger берёт идентификатор пользователя из проверенного JWT и перед каждым чтением кеша запрашивает актуальную версию в таблице `users` PostgreSQL. При промахе Ledger получает данные из PostgreSQL и сохраняет их в Redis в формате JSON.
+
+У каждого пользователя две независимые версии. Запись расхода увеличивает `report_version`, а создание или обновление бюджета увеличивает `budget_version`. Ledger меняет версию в той же транзакции PostgreSQL, в которой сохраняет данные. Проверка лимита при записи расхода также выполняется в PostgreSQL.
+
+После фиксации изменения все реплики Ledger при следующем чтении используют новый ключ. Даже если другая реплика позже запишет устаревший список под прежним ключом, новые запросы его не прочитают. Старые ключи удаляются по истечении TTL.
+
+### Таймауты Redis
+
+| Операция | Таймаут |
+| --- | ---: |
+| Проверка `PING` при запуске | 300 мс |
+| Установка соединения | 100 мс |
+| Ожидание соединения из пула | 30 мс |
+| Чтение из сокета или запись в сокет | 50 мс на каждую операцию |
+| Контекст отдельной команды `GET` или `SET` | 100 мс |
+
+Настройки клиента заданы в [ledger/cache.go](ledger/cache.go). Ledger выполняет одну попытку подключения (`DialerRetries: 1`) и отключает повторы команд (`MaxRetries: -1`). Для [каждой команды кеша](ledger/internal/cache/rediscache/list.go) Ledger создаёт дочерний контекст на 100 мс. Если родительский запрос отменён раньше, команда тоже отменяется.
+
+При ошибке чтения из Redis Ledger обращается к PostgreSQL. При ошибке записи в кеш Ledger возвращает уже полученные данные. Если истёк общий [таймаут запроса](#таймауты-запросов), Gateway отвечает `504 Gateway Timeout`.
 
 ### Проверка кеша
 
@@ -308,14 +334,16 @@ curl.exe -fsS "$url" -H "$auth"
 docker compose logs ledger | Select-String 'report cache|budgets cache' | Select-Object -Last 4
 ```
 
-Расширенный отчёт запрашивает и суммы, и бюджеты. При пустом кеше ожидаются `report cache miss` и `budgets cache miss`, затем `report cache hit` и `budgets cache hit`. Измените лимит через лист «Бюджеты» или `POST /api/budgets`. В логе появится `budgets cache invalidated`. Следующий запрос списка даст `miss`, а повторный в течение 20 секунд — `hit`.
+Расширенный отчёт запрашивает суммы расходов и бюджеты. При пустом кеше ожидаются `report cache miss` и `budgets cache miss`, затем `report cache hit` и `budgets cache hit`. Список бюджетов общий для всех периодов пользователя, поэтому даже для нового периода возможен `budgets cache hit`.
+
+Измените лимит через лист «Бюджеты» или `POST /api/budgets`. Увеличится только `budget_version`. Первый запрос списка по новому ключу даст `budgets cache miss`, а повторный в течение 20 секунд — `budgets cache hit`.
 
 **Linux**
 
 ```bash
 curl -fsS "$base/api/budgets" -H "$auth"
 curl -fsS "$base/api/budgets" -H "$auth"
-docker compose logs ledger | grep -E 'budgets cache' | tail -n 3
+docker compose logs ledger | grep -E 'budgets cache' | tail -n 2
 ```
 
 **Windows**
@@ -323,7 +351,30 @@ docker compose logs ledger | grep -E 'budgets cache' | tail -n 3
 ```
 curl.exe -fsS "$base/api/budgets" -H "$auth"
 curl.exe -fsS "$base/api/budgets" -H "$auth"
-docker compose logs ledger | Select-String 'budgets cache' | Select-Object -Last 3
+docker compose logs ledger | Select-String 'budgets cache' | Select-Object -Last 2
+```
+
+### Метрики кеша
+
+После проверки кеша откройте [http://localhost:9091/metrics](http://localhost:9091/metrics). Если изменили `METRICS_PORT`, подставьте выбранный порт. Каждый экземпляр Ledger публикует собственные метрики в формате Prometheus. Строки с конкретными значениями меток появляются после первой соответствующей операции.
+
+| Метрика | Что показывает |
+| --- | --- |
+| `cashcraft_cache_requests_total` | Число чтений по результату `result` — попадание (`hit`), промах (`miss`) или ошибка (`error`) |
+| `cashcraft_cache_operation_duration_seconds` | Гистограмма длительности операций в секундах с меткой `operation` для чтения (`get`) и записи (`set`) |
+
+Метка `cache` разделяет отчёты (`reports`) и бюджеты (`budgets`). Чтобы увидеть счётчики и количество замеров без всех интервалов гистограммы, выполните одну из команд.
+
+**Linux**
+
+```bash
+curl -fsS http://localhost:9091/metrics | grep -E '^cashcraft_cache_(requests_total|operation_duration_seconds_count)'
+```
+
+**Windows**
+
+```
+curl.exe -fsS http://localhost:9091/metrics | Select-String '^cashcraft_cache_(requests_total|operation_duration_seconds_count)'
 ```
 
 ## Ping
@@ -516,21 +567,7 @@ curl.exe "$base/api/reports/summary?from=2026-11-01&to=2026-11-30&details=true" 
 
 Ledger получает список категорий и для каждой запускает отдельную горутину. Пока идёт расчёт, каждые 400 мс в лог выводится `report calculation in progress`. После завершения или отмены расчёта тикер останавливается.
 
-При первом запросе данные получаются из PostgreSQL и сохраняются в Redis на 30 секунд. Ключ включает пользователя, версию данных и даты. Новая запись меняет версию. Для проверки выполните один и тот же запрос дважды и проверьте логи по [инструкции](#проверка-кеша).
-
-В логах:
-
-`report cache miss`
-
-Если выполнить тот же запрос повторно в течение 30 секунд:
-
-`curl -H "Authorization: Bearer $TOKEN" "http://localhost:8080/api/reports/summary?from=2026-11-01&to=2026-11-30"`
-
-данные будут получены из Redis.
-
-В логах:
-
-`report cache hit`
+Ledger кеширует суммы по категориям на 30 секунд. Ключ включает пользователя, версию отчёта и даты. При `details=true` Ledger отдельно получает бюджеты и рассчитывает проценты с учётом текущих лимитов. Изменение лимита не сбрасывает кеш сумм расходов. См. [проверку кеша](#проверка-кеша).
 
 ## Таймауты запросов
 
@@ -552,9 +589,27 @@ Ledger получает список категорий и для каждой �
 
 ## ТЕСТЫ
 
-Команда `make test` запускает тесты трёх модулей и создаёт `cover.out`. Проверить покрытие можно командой `go tool cover '-func=cover.out'`. Для проверки гонок используйте `go test -race ./auth/... ./gateway/... ./ledger/...` в окружении с CGO и C-компилятором.
+Запускайте команды из корня проекта с Go 1.27.1 и GNU Make.
 
-Интеграционные тесты создают пользователей, бюджеты и траты. Запускайте их только на тестовом стенде. После входа из раздела «Проверить API» выполните команды в том же терминале. Если изменили `LEDGER_PORT`, замените `50051` на выбранный порт.
+| Команда | Что запускает |
+| --- | --- |
+| `make test` | Короткие тесты Auth, Gateway и Ledger без внешних сервисов, с записью покрытия в `cover.out` |
+| `make test-integration` | Интеграционные тесты Gateway и все тесты пакета `rediscache` с подробным выводом |
+| `make test-all` | Все тесты трёх модулей, включая интеграционные, с записью покрытия в `cover.out` |
+| `make test-race` | Короткие тесты трёх модулей с детектором гонок. Нужны CGO и C-компилятор |
+
+Тесты с внешними сервисами пропускаются только в режиме `-short`. При обычном запуске отсутствие обязательной переменной окружения завершает соответствующий тест с ошибкой. Проверить покрытие после `make test` или `make test-all` можно командой `go tool cover '-func=cover.out'`.
+
+### Интеграционные тесты
+
+Тесты создают пользователей, бюджеты и траты. Запустите тестовый стенд и войдите в тестовый аккаунт по инструкции [«Проверить API»](#2-проверить-api). Оставьте терминал открытым. Для тестов кеша запустите отдельный Redis без пароля на порту `16379`.
+
+```sh
+docker run -d --rm --name cashcraft-redis-test -p 127.0.0.1:16379:6379 redis:7-alpine
+docker exec cashcraft-redis-test redis-cli ping
+```
+
+Дождитесь `PONG`. В том же терминале задайте адреса Gateway, Ledger и тестового Redis. В `LEDGER_TEST_TOKEN` передайте JWT без префикса `Bearer`. Если изменили `LEDGER_PORT`, замените `50051` на выбранный порт.
 
 **Linux**
 
@@ -562,7 +617,8 @@ Ledger получает список категорий и для каждой �
 export GATEWAY_TEST_URL="$base"
 export LEDGER_TEST_ADDR="localhost:50051"
 export LEDGER_TEST_TOKEN="$TOKEN"
-make test
+export REDIS_TEST_ADDR="localhost:16379"
+make test-integration
 ```
 
 **Windows**
@@ -571,32 +627,35 @@ make test
 $env:GATEWAY_TEST_URL = $base
 $env:LEDGER_TEST_ADDR = "localhost:50051"
 $env:LEDGER_TEST_TOKEN = $session.access_token
-make test
+$env:REDIS_TEST_ADDR = "localhost:16379"
+make test-integration
 ```
 
-### Запуск тестов Ledger:
+Пять тестов используют реальный Redis для проверки отсутствующего ключа, записи и чтения, истечения TTL, повреждённого JSON и отмены контекста. Тест таймаута открывает локальный TCP-порт и имитирует зависший Redis. Он выполняется и в режиме `-short`.
 
-`cd ledger`  
-`go test ./...`
+Для полного прогона выполните `make test-all` в том же терминале. После завершения проверок остановите временный контейнер командой `docker stop cashcraft-redis-test`.
 
-### Запуск тестов Gateway:
+### Проверка гонок через Docker
 
-`cd gateway`  
-`go test ./...`
+Если локально нет C-компилятора, запустите короткие тесты с детектором гонок в контейнере.
 
-### Запуск с подробным выводом:
+```
+docker run --rm -v "${PWD}:/src:ro" -w /src -e CGO_ENABLED=1 golang:1.27.1-alpine sh -c "apk add --no-cache gcc musl-dev && go test -race -short -count=1 ./auth/... ./gateway/... ./ledger/..."
+```
 
-`go test ./... -v`
+### Проверка отдельных пакетов
 
-#### Покрытие Ledger:
+Для запуска из корня проекта без внешних сервисов используйте `-short`. Для проверки с интеграционными тестами подготовьте окружение, как описано выше, и уберите этот флаг.
 
-`cd ledger`  
-`go test ./... -coverprofile=cover-ledger.out`
+```sh
+go test -short -v -count=1 -coverprofile=cover-ledger.out ./ledger/...
+go tool cover '-func=cover-ledger.out'
+go test -short -v -count=1 -coverprofile=cover-gateway.out ./gateway/internal/api
+go tool cover '-func=cover-gateway.out'
+```
 
-`go tool cover -func=cover-ledger.out`
+Тест `TestBudgetInvalidationDuringCacheFill` воспроизводит запоздалую запись в кеш на двух экземплярах Ledger с общими тестовыми хранилищами. Первый экземпляр читает старый список, второй обновляет бюджет, затем первый сохраняет старый список под прежней версией. Тест проверяет, что следующий запрос возвращает новый лимит.
 
-#### Покрытие Gateway API:
-
-`cd gateway`  
-`go test ./internal/api -coverprofile=cover-gateway.out`  
-`go tool cover -func=cover-gateway.out`
+```sh
+go test ./ledger/internal/service -run '^TestBudgetInvalidationDuringCacheFill$' -count=100
+```
