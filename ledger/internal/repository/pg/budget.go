@@ -36,6 +36,13 @@ func (r *BudgetRepository) Upsert(
 		return fmt.Errorf("failed to save budget: %w", err)
 	}
 
+	budgetVersionQuery := "UPDATE users SET budget_version = budget_version + 1 WHERE id = $1"
+	_, err = r.db.ExecContext(ctx, budgetVersionQuery, domain.Owner(ctx))
+
+	if err != nil {
+		return fmt.Errorf("failed to update budget version: %w", err)
+	}
+
 	return nil
 }
 
@@ -97,4 +104,14 @@ func (r *BudgetRepository) List(
 	}
 
 	return result, nil
+}
+
+func (r *BudgetRepository) Version(ctx context.Context) (int64, error) {
+	var version int64
+	query := "SELECT budget_version FROM users WHERE id = $1"
+	err := r.db.QueryRowContext(ctx, query, domain.Owner(ctx)).Scan(&version)
+	if err != nil {
+		return 0, fmt.Errorf("failed to load budget version: %w", err)
+	}
+	return version, nil
 }

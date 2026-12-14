@@ -3,16 +3,16 @@ package service
 import (
 	"context"
 	"fmt"
+	"ledger/internal/domain"
+	"ledger/internal/metrics"
 	"log"
 	"time"
-
-	"ledger/internal/domain"
 )
 
 const budgetCacheTTL = 20 * time.Second
 
-func budgetKey(ctx context.Context) string {
-	return fmt.Sprintf("budgets:all:%d", domain.Owner(ctx))
+func budgetKey(ctx context.Context, version int64) string {
+	return fmt.Sprintf("budgets:all:%d:%d", domain.Owner(ctx), version)
 }
 
 func (s *LedgerService) SetBudget(ctx context.Context, budget domain.Budget) error {
@@ -23,19 +23,7 @@ func (s *LedgerService) SetBudget(ctx context.Context, budget domain.Budget) err
 	upsert := func(budgets domain.BudgetRepository, _ domain.TransactionRepository) error {
 		return budgets.Upsert(ctx, budget)
 	}
-	if err := s.writer.WithCategory(ctx, budget.Category, upsert); err != nil {
-		return err
-	}
-	if s.budgetCache != nil {
-		s.budgetRefresh.Lock()
-		defer s.budgetRefresh.Unlock()
-		if err := s.budgetCache.Delete(ctx, budgetKey(ctx)); err != nil {
-			log.Printf("budgets cache delete error: %v", err)
-		} else {
-			log.Println("budgets cache invalidated")
-		}
-	}
-	return nil
+	return s.writer.WithCategory(ctx, budget.Category, upsert)
 }
 
 func (s *LedgerService) ListBudgets(ctx context.Context) ([]domain.Budget, error) {
@@ -46,11 +34,25 @@ func (s *LedgerService) ListBudgets(ctx context.Context) ([]domain.Budget, error
 		return s.budgets.List(ctx)
 	}
 
-	key := budgetKey(ctx)
+	version, err := s.budgets.Version(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	key := budgetKey(ctx, version)
+
+	start := time.Now()
+
 	cached, found, err := s.budgetCache.Get(ctx, key)
+
+	metrics.ObserveCacheDuration("budgets", "get", time.Since(start))
+
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+
+	metrics.RecordCacheRead("budgets", found, err)
+
 	if err != nil {
 		log.Printf("budgets cache read error: %v", err)
 	} else if found {
@@ -60,8 +62,6 @@ func (s *LedgerService) ListBudgets(ctx context.Context) ([]domain.Budget, error
 		log.Println("budgets cache miss")
 	}
 
-	s.budgetRefresh.RLock()
-	defer s.budgetRefresh.RUnlock()
 	items, err := s.budgets.List(ctx)
 	if err != nil {
 		return nil, err
@@ -69,9 +69,17 @@ func (s *LedgerService) ListBudgets(ctx context.Context) ([]domain.Budget, error
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err := s.budgetCache.Set(ctx, key, items, budgetCacheTTL); err != nil {
+
+	start = time.Now()
+
+	err = s.budgetCache.Set(ctx, key, items, budgetCacheTTL)
+
+	metrics.ObserveCacheDuration("budgets", "set", time.Since(start))
+
+	if err != nil {
 		log.Printf("budgets cache write error: %v", err)
 	}
+
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

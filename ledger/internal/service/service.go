@@ -4,17 +4,15 @@ import (
 	"context"
 	"ledger/internal/domain"
 	"math"
-	"sync"
 )
 
 type LedgerService struct {
-	budgets       domain.BudgetRepository
-	transactions  domain.TransactionRepository
-	writer        domain.CategoryWriter
-	reports       domain.ReportRepository
-	cache         domain.ReportCache
-	budgetCache   domain.BudgetCache
-	budgetRefresh sync.RWMutex
+	budgets      domain.BudgetRepository
+	transactions domain.TransactionRepository
+	writer       domain.CategoryWriter
+	reports      domain.ReportRepository
+	cache        domain.ReportCache
+	budgetCache  domain.BudgetCache
 }
 
 func NewLedgerService(

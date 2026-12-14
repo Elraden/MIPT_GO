@@ -73,7 +73,3 @@ func (c *ListCache[T]) Set(
 
 	return nil
 }
-
-func (c *ListCache[T]) Delete(ctx context.Context, key string) error {
-	return c.client.Del(ctx, key).Err()
-}

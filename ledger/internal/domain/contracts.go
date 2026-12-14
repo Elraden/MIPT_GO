@@ -13,6 +13,7 @@ type BudgetRepository interface {
 	Upsert(ctx context.Context, budget Budget) error
 	GetByCategory(ctx context.Context, category string) (*Budget, error)
 	List(ctx context.Context) ([]Budget, error)
+	Version(ctx context.Context) (int64, error)
 }
 
 type TransactionRepository interface {
@@ -42,7 +43,4 @@ type ListCache[T any] interface {
 
 type ReportCache = ListCache[ReportSummaryItem]
 
-type BudgetCache interface {
-	ListCache[Budget]
-	Delete(ctx context.Context, key string) error
-}
+type BudgetCache = ListCache[Budget]

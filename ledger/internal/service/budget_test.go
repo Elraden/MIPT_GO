@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -11,10 +12,10 @@ import (
 )
 
 type fakeBudgetCache struct {
-	items                        map[string][]domain.Budget
-	ttl                          time.Duration
-	reads, writes, deletes       int
-	readErr, writeErr, deleteErr error
+	items             map[string][]domain.Budget
+	ttl               time.Duration
+	reads, writes     int
+	readErr, writeErr error
 }
 
 func (c *fakeBudgetCache) Get(ctx context.Context, key string) ([]domain.Budget, bool, error) {
@@ -30,15 +31,6 @@ func (c *fakeBudgetCache) Set(ctx context.Context, key string, items []domain.Bu
 	}
 	c.ttl = ttl
 	c.items[key] = slices.Clone(items)
-	return nil
-}
-
-func (c *fakeBudgetCache) Delete(ctx context.Context, key string) error {
-	c.deletes++
-	if c.deleteErr != nil {
-		return c.deleteErr
-	}
-	delete(c.items, key)
 	return nil
 }
 
@@ -72,7 +64,7 @@ func TestBudgetCache(t *testing.T) {
 	svc, repo, cache := budgetFixture()
 	ctx := domain.WithOwner(t.Context(), 42)
 	other := domain.WithOwner(t.Context(), 7)
-	cache.items["budgets:all:7"] = []domain.Budget{{Category: "Food", Limit: 50}}
+	cache.items["budgets:all:7:0"] = []domain.Budget{{Category: "Food", Limit: 50}}
 
 	for range 2 {
 		items, err := svc.ListBudgets(ctx)
@@ -88,17 +80,27 @@ func TestBudgetCache(t *testing.T) {
 		if err := svc.SetBudget(ctx, budget); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := cache.items["budgets:all:42"]; ok || cache.deletes != i+1 {
-			t.Fatal("cache not invalidated")
+		version, err := repo.Version(ctx)
+		if err != nil {
+			t.Fatal(err)
 		}
+		if version != int64(i+1) {
+			t.Fatalf("unexpected budget version: %d", version)
+		}
+
+		key := fmt.Sprintf("budgets:all:42:%d", version)
+
 		for range 2 {
 			items, err := svc.ListBudgets(ctx)
 			if err != nil || len(items) != 1 || items[0] != budget {
 				t.Fatalf("unexpected budgets: %v, %v", items, err)
 			}
 		}
-		if len(cache.items["budgets:all:42"]) != 1 || repo.calls != i+2 {
-			t.Fatal("unexpected key or repeated database query")
+
+		cached := cache.items[key]
+
+		if len(cached) != 1 || cached[0] != budget || repo.calls != i+2 {
+			t.Fatal("unexpected cached budget or repeated database query")
 		}
 	}
 	items, err := svc.ListBudgets(other)
@@ -122,7 +124,7 @@ func TestBudgetCacheFailures(t *testing.T) {
 			svc, repo, cache := budgetFixture()
 			cache.readErr, cache.writeErr, repo.err = tt.readErr, tt.writeErr, tt.dbErr
 			ctx := domain.WithOwner(t.Context(), 1)
-			cache.deleteErr = failure
+
 			want := domain.Budget{Category: "Food", Limit: 99}
 			if err := svc.SetBudget(ctx, want); err != nil {
 				t.Fatalf("committed budget: %v", err)
@@ -139,8 +141,11 @@ func TestBudgetCacheFailures(t *testing.T) {
 }
 
 func TestFailedBudgetWriteKeepsCache(t *testing.T) {
-	svc, _, cache := budgetFixture()
+	svc, repo, cache := budgetFixture()
 	ctx := domain.WithOwner(t.Context(), 1)
+	if _, err := svc.ListBudgets(ctx); err != nil {
+		t.Fatal(err)
+	}
 	failure := errors.New("rollback")
 	svc.writer.(*fakeCategoryWriter).beforeWrite = func(context.Context, string) error { return failure }
 	if err := svc.SetBudget(ctx, domain.Budget{}); !errors.Is(err, domain.ErrInvalidInput) {
@@ -149,8 +154,24 @@ func TestFailedBudgetWriteKeepsCache(t *testing.T) {
 	if err := svc.SetBudget(ctx, domain.Budget{Category: "Food", Limit: 100}); !errors.Is(err, failure) {
 		t.Fatal(err)
 	}
-	if cache.deletes != 0 {
-		t.Fatal("invalidated cache despite failed write")
+
+	version, err := repo.Version(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if version != 0 {
+		t.Fatalf("version changed after failed write: %d", version)
+	}
+
+	items, err := svc.ListBudgets(ctx)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(items) != 0 || repo.calls != 1 || cache.writes != 1 {
+		t.Fatal("cache changed after failed write")
 	}
 }
 
@@ -169,32 +190,56 @@ func TestCancelledBudgetList(t *testing.T) {
 }
 
 func TestBudgetInvalidationDuringCacheFill(t *testing.T) {
+	first, repo, cache := budgetFixture()
 
-	svc, repo, _ := budgetFixture()
+	writer := &fakeCategoryWriter{budgets: repo}
+	second := NewLedgerService(repo, nil, writer, nil, nil, cache)
+
 	ctx := domain.WithOwner(t.Context(), 9)
-	release := make(chan struct{})
+
 	started := make(chan struct{})
-	repo.afterRead = func() { close(started); <-release }
-	writing := make(chan struct{})
-	svc.writer.(*fakeCategoryWriter).beforeWrite = func(context.Context, string) error {
-		close(writing)
-		return nil
+	release := make(chan struct{})
+	complete := make(chan error, 1)
+
+	repo.afterRead = func() {
+		close(started)
+		<-release
 	}
-	complete := make(chan error, 2)
-	go func() { _, err := svc.ListBudgets(ctx); complete <- err }()
+
+	go func() {
+		_, err := first.ListBudgets(ctx)
+		complete <- err
+	}()
+
 	<-started
+
 	want := domain.Budget{Category: "Food", Limit: 400}
-	go func() { complete <- svc.SetBudget(ctx, want) }()
-	<-writing
+
+	writeErr := second.SetBudget(ctx, want)
+
 	close(release)
-	for range 2 {
-		if err := <-complete; err != nil {
-			t.Fatal(err)
-		}
+
+	if err := <-complete; err != nil {
+		t.Fatal(err)
 	}
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+
 	repo.afterRead = nil
-	got, err := svc.ListBudgets(ctx)
+
+	stale, ok := cache.items["budgets:all:9:0"]
+	if !ok || len(stale) != 0 {
+		t.Fatal("expected stale cache entry for version 0")
+	}
+
+	got, err := second.ListBudgets(ctx)
 	if err != nil || len(got) != 1 || got[0] != want {
 		t.Fatalf("stale list after update: %v, %v", got, err)
+	}
+
+	fresh, ok := cache.items["budgets:all:9:1"]
+	if !ok || len(fresh) != 1 || fresh[0] != want {
+		t.Fatal("expected updated cache entry for version 1")
 	}
 }

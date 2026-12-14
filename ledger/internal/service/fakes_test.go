@@ -36,12 +36,15 @@ func newTestService(budgets domain.BudgetRepository, transactions domain.Transac
 }
 
 type fakeBudgetRepository struct {
-	budgets map[string]domain.Budget
+	mu       sync.RWMutex
+	budgets  map[string]domain.Budget
+	versions map[int64]int64
 }
 
 func newFakeBudgetRepository() *fakeBudgetRepository {
 	return &fakeBudgetRepository{
-		budgets: make(map[string]domain.Budget),
+		budgets:  make(map[string]domain.Budget),
+		versions: make(map[int64]int64),
 	}
 }
 
@@ -64,7 +67,12 @@ func (r *fakeBudgetRepository) Upsert(
 	ctx context.Context,
 	budget domain.Budget,
 ) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
 	r.budgets[budget.Category] = budget
+	r.versions[domain.Owner(ctx)]++
+
 	return nil
 }
 
@@ -72,6 +80,9 @@ func (r *fakeBudgetRepository) GetByCategory(
 	ctx context.Context,
 	category string,
 ) (*domain.Budget, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	value, exists := r.budgets[category]
 	if !exists {
 		return nil, nil
@@ -83,11 +94,21 @@ func (r *fakeBudgetRepository) GetByCategory(
 func (r *fakeBudgetRepository) List(
 	ctx context.Context,
 ) ([]domain.Budget, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
 	result := make([]domain.Budget, 0, len(r.budgets))
 	for _, budget := range r.budgets {
 		result = append(result, budget)
 	}
 	return result, nil
+}
+
+func (r *fakeBudgetRepository) Version(ctx context.Context) (int64, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	return r.versions[domain.Owner(ctx)], nil
 }
 
 func (r *fakeTransactionRepository) Add(
