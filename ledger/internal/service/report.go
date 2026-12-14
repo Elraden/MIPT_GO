@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"ledger/internal/domain"
+	"ledger/internal/metrics"
 	"log"
 	"sync"
 	"time"
@@ -28,10 +29,17 @@ func (s *LedgerService) GetReportSummary(
 		to.Format("2006-01-02"),
 	)
 
+	start := time.Now()
 	cached, found, err := s.cache.Get(ctx, key)
+
+	metrics.ObserveCacheDuration("reports", "get", time.Since(start))
+
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+
+	metrics.RecordCacheRead("reports", found, err)
+
 	if err != nil {
 		log.Printf("cache read error: %v", err)
 	} else if found {
@@ -52,7 +60,12 @@ func (s *LedgerService) GetReportSummary(
 
 	const reportCacheTTL = 30 * time.Second
 
+	start = time.Now()
+
 	err = s.cache.Set(ctx, key, result, reportCacheTTL)
+
+	metrics.ObserveCacheDuration("reports", "set", time.Since(start))
+
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

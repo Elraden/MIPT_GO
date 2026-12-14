@@ -1,17 +1,22 @@
 package main
 
 import (
+	"cashcraft/auth/token"
 	"context"
+	"errors"
+	"ledger"
+	"ledger/internal/grpcserver"
+	"ledger/internal/metrics"
+	pb "ledger/ledger/v1"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
-	"cashcraft/auth/token"
-	"ledger"
-	"ledger/internal/grpcserver"
-	pb "ledger/ledger/v1"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
@@ -32,6 +37,18 @@ func main() {
 	}
 	defer cleanup()
 
+	registry := prometheus.NewRegistry()
+	metrics.Register(registry)
+
+	metricsPort := os.Getenv("METRICS_PORT")
+	if metricsPort == "" {
+		metricsPort = "9091"
+	}
+
+	metricsAddr := net.JoinHostPort("0.0.0.0", metricsPort)
+
+	metricsServer := metrics.NewServer(metricsAddr, registry)
+
 	port := os.Getenv("LEDGER_PORT")
 	if port == "" {
 		port = "50051"
@@ -45,8 +62,27 @@ func main() {
 	server := grpc.NewServer(grpc.UnaryInterceptor(grpcserver.Authenticate(key)))
 	pb.RegisterLedgerServiceServer(server, grpcserver.New(svc))
 	healthpb.RegisterHealthServer(server, health.NewServer())
+
+	go func() {
+		log.Printf("metrics server starting on %s", metricsAddr)
+
+		if err := metricsServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("metrics server error: %v", err)
+		}
+	}()
+
 	go func() {
 		<-ctx.Done()
+
+		shutdownCtx, cancel := context.WithTimeout(
+			context.Background(),
+			5*time.Second,
+		)
+		defer cancel()
+
+		if err := metricsServer.Shutdown(shutdownCtx); err != nil {
+			log.Printf("metrics shutdown error: %v", err)
+		}
 		server.GracefulStop()
 	}()
 

@@ -62,8 +62,10 @@ services:
       REDIS_DB: "${REDIS_DB:-0}"
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       LEDGER_PORT: ${LEDGER_PORT:-50051}
+      METRICS_PORT: ${METRICS_PORT:-9091}
     ports:
       - "127.0.0.1:${LEDGER_PORT:-50051}:${LEDGER_PORT:-50051}"
+      - "127.0.0.1:${METRICS_PORT:-9091}:${METRICS_PORT:-9091}"
     depends_on:
       db:
         condition: service_healthy
